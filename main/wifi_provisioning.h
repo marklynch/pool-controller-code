@@ -63,6 +63,13 @@ const char* wifi_get_device_ip(void);
 const char* wifi_get_mdns_hostname(void);
 
 /**
+ * Advertise or withdraw the TCP bridge's _pool-bridge._tcp mDNS service, to
+ * follow the TCP server setting. A no-op until mDNS has started, which then
+ * reads tcp_bridge_get_enabled() itself.
+ */
+void wifi_mdns_set_bridge_advertised(bool advertised);
+
+/**
  * Wait up to timeout_ms for a WiFi connection.
  *
  * Bounded on purpose: the bus bridge and the rest of the device must start

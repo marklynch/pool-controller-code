@@ -220,6 +220,10 @@ void app_main(void)
     // HTTP server (started by WiFi init) registers the /ws/log endpoint
     web_log_init();
 
+    // TCP server setting: read by mDNS (started on WiFi connect) to decide
+    // whether to advertise the bridge, and by the bridge task below
+    tcp_bridge_init();
+
     // Initialize WiFi and provisioning
     ESP_LOGI(TAG, "Initializing WiFi and provisioning...");
     ESP_ERROR_CHECK(wifi_provisioning_init());

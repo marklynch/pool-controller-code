@@ -2,6 +2,7 @@
 #include "framing.h"
 #include "config.h"
 #include "web_log.h"
+#include "nvs_settings.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -15,6 +16,9 @@
 #include <stdarg.h>
 
 static const char *TAG = "TCP_BRIDGE";
+
+#define TCP_BRIDGE_NVS_NAMESPACE   "tcp_bridge"
+#define TCP_BRIDGE_NVS_KEY_ENABLED "enabled"
 
 // The buffer-overflow recovery path below re-adds the just-read chunk into a
 // freshly reset framing buffer and ignores the return value, which is only
@@ -45,6 +49,10 @@ static SemaphoreHandle_t s_log_mutex = NULL;
 
 // Original vprintf function
 static vprintf_like_t s_original_vprintf = NULL;
+
+// Written from the httpd task (tcp_bridge_set_enabled), read by the bridge
+// task each loop. An aligned bool is read and written atomically on this core.
+static volatile bool s_enabled = TCP_BRIDGE_DEFAULT_ON;
 
 // Stop coordination
 static volatile bool s_stop_requested = false;
@@ -166,6 +174,45 @@ static void tcp_bridge_close_client(int *client_sock, int *line_pos)
 
 
 /**
+ * Open the non-blocking listening socket on the configured port. One attempt;
+ * returns the socket, or -1 (logged) for the caller to retry later.
+ */
+static int open_listen_socket(void)
+{
+    struct sockaddr_in listen_addr = {0};
+    listen_addr.sin_family = AF_INET;
+    listen_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    listen_addr.sin_port = htons(s_config.port);
+
+    int sock = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+    if (sock < 0) {
+        ESP_LOGE(TAG, "Unable to create socket: errno %d", errno);
+        return -1;
+    }
+
+    int opt = 1;
+    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    if (bind(sock, (struct sockaddr *)&listen_addr, sizeof(listen_addr)) < 0) {
+        ESP_LOGE(TAG, "Socket unable to bind: errno %d", errno);
+        close(sock);
+        return -1;
+    }
+
+    if (listen(sock, 1) < 0) {
+        ESP_LOGE(TAG, "Error during listen: errno %d", errno);
+        close(sock);
+        return -1;
+    }
+
+    int flags = fcntl(sock, F_GETFL, 0);
+    fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+
+    ESP_LOGI(TAG, "TCP bridge listening on port %d", s_config.port);
+    return sock;
+}
+
+/**
  * TCP server task implementation
  */
 static void tcp_bridge_task(void *pvParameters)
@@ -179,52 +226,30 @@ static void tcp_bridge_task(void *pvParameters)
     uint8_t tcp_buf[TCP_BUFFER_SIZE];
     char line_buf[TCP_LINE_BUFFER_SIZE];
     int line_pos = 0;
-
-    // Create listening socket
-    while (listen_sock < 0) {
-        struct sockaddr_in listen_addr = {0};
-        listen_addr.sin_family = AF_INET;
-        listen_addr.sin_addr.s_addr = htonl(INADDR_ANY);
-        listen_addr.sin_port = htons(s_config.port);
-
-        listen_sock = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
-        if (listen_sock < 0) {
-            ESP_LOGE(TAG, "Unable to create socket: errno %d", errno);
-            vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
-            continue;
-        }
-
-        int opt = 1;
-        setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-
-        if (bind(listen_sock, (struct sockaddr *)&listen_addr,
-                 sizeof(listen_addr)) < 0) {
-            ESP_LOGE(TAG, "Socket unable to bind: errno %d", errno);
-            close(listen_sock);
-            listen_sock = -1;
-            vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
-            continue;
-        }
-
-        if (listen(listen_sock, 1) < 0) {
-            ESP_LOGE(TAG, "Error during listen: errno %d", errno);
-            close(listen_sock);
-            listen_sock = -1;
-            vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
-            continue;
-        }
-
-        // Make listening socket non-blocking
-        int flags = fcntl(listen_sock, F_GETFL, 0);
-        fcntl(listen_sock, F_SETFL, flags | O_NONBLOCK);
-
-        ESP_LOGI(TAG, "TCP bridge listening on port %d", s_config.port);
-    }
+    TickType_t listen_retry_at = 0;
 
     // Main loop - always reads UART, optionally bridges to TCP client
     while (!s_stop_requested) {
+        // Open or close the listener to follow the enabled setting. A failed
+        // open is retried later rather than waited on: this task also reads
+        // the bus, which must never stall.
+        if (s_enabled) {
+            if (listen_sock < 0 &&
+                (int32_t)(xTaskGetTickCount() - listen_retry_at) >= 0) {
+                listen_sock = open_listen_socket();
+                if (listen_sock < 0) {
+                    listen_retry_at = xTaskGetTickCount() + pdMS_TO_TICKS(TASK_DELAY_MS);
+                }
+            }
+        } else if (listen_sock >= 0) {
+            tcp_bridge_close_client(&client_sock, &line_pos);
+            close(listen_sock);
+            listen_sock = -1;
+            ESP_LOGI(TAG, "TCP server disabled, stopped listening");
+        }
+
         // Check for new client connection (non-blocking)
-        if (client_sock < 0) {
+        if (client_sock < 0 && listen_sock >= 0) {
             struct sockaddr_in client_addr = {0};
             socklen_t addr_len = sizeof(client_addr);
             client_sock = accept(listen_sock,
@@ -466,6 +491,28 @@ static void tcp_bridge_task(void *pvParameters)
         xSemaphoreGive(s_stopped_sem);
     }
     vTaskDelete(NULL);
+}
+
+void tcp_bridge_init(void)
+{
+    uint8_t stored;
+    s_enabled = TCP_BRIDGE_DEFAULT_ON;
+    if (nvs_settings_get_u8(TCP_BRIDGE_NVS_NAMESPACE, TCP_BRIDGE_NVS_KEY_ENABLED, &stored)) {
+        s_enabled = (stored != 0);
+    }
+    ESP_LOGI(TAG, "TCP server %s", s_enabled ? "enabled" : "disabled");
+}
+
+bool tcp_bridge_get_enabled(void)
+{
+    return s_enabled;
+}
+
+void tcp_bridge_set_enabled(bool enabled)
+{
+    s_enabled = enabled;
+    ESP_LOGI(TAG, "TCP server %s", enabled ? "enabled" : "disabled");
+    nvs_settings_set_u8(TCP_BRIDGE_NVS_NAMESPACE, TCP_BRIDGE_NVS_KEY_ENABLED, enabled ? 1 : 0);
 }
 
 esp_err_t tcp_bridge_start(const tcp_bridge_config_t *config)

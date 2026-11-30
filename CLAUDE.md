@@ -26,7 +26,7 @@ Requires ESP-IDF v5.5+ with environment sourced (`. $IDF_PATH/export.sh`).
 - **main.c**: Application entry point and startup sequencing. Startup does not block on the network — it waits a bounded `WIFI_STARTUP_WAIT_MS` for an address, then brings up the bus bridge and local services regardless
 - **wifi_provisioning.c/.h**: WiFi station lifecycle, reconnect backoff, mDNS, HTTP server startup, and the rescue portal. A supervisor task owns portal start/stop, since switching WiFi mode from the event-loop task can wedge it
 - **bus.c/.h**: UART bus interface — init, read, and hex-string send (`bus_init`, `bus_read`, `bus_send_message`). Sends wait for a quiet bus (listen-before-talk: a short silence after a frame's `0x03` end byte, a longer one otherwise, so a device pausing mid-frame isn't talked over), then verify their own echo and back off/retry on a collision
-- **tcp_bridge.c/.h**: TCP server (port 7373) that bridges UART data to/from network clients
+- **tcp_bridge.c/.h**: Bus reader/decoder task plus the TCP server (port 7373) that bridges it to/from a network client. The server is off by default (NVS `tcp_bridge/enabled`, switched on the Device page); turning it off closes only the listener and client, never the bus reading. The `_pool-bridge._tcp` mDNS advert follows the setting (`wifi_mdns_set_bridge_advertised`)
 - **message_decoder.c/.h**: Pattern-matching decoder for protocol messages
 - **pool_state.c/.h**: Global pool state structure and definitions
 - **channel_states.c**: Channel state name table (CMD 0x0B code space), shared by the decoder, the web UI and the MQTT pump-mode select
@@ -53,7 +53,7 @@ Requires ESP-IDF v5.5+ with environment sourced (`. $IDF_PATH/export.sh`).
 - **WiFi Station**: Connects to configured network and reconnects indefinitely with capped exponential backoff. Stored credentials are never cleared automatically — an unreachable AP is not evidence they are wrong
 - **WiFi Provisioning**: Rescue portal (SoftAP) with web-based credential configuration at http://192.168.4.1. Runs in APSTA alongside a still-retrying station and is torn down once that connects, so it is never a terminal state. Raised when no credentials are stored, or after the grace period in `config.h` (shorter when the AP actively rejects the credentials)
 - **Bus Interface**: 9600 baud on GPIO1 (RX) / GPIO2 (TX), TX inverted for transistor-based bus interface; encapsulated in `bus.c`
-- **TCP Bridge**: Port 7373, mirrors the log output to clients (each bus frame appears in the decoder's `RX MSG` line), accepts hex string commands from clients
+- **TCP Bridge**: Port 7373, off by default (enable on the Device page), mirrors the log output to clients (each bus frame appears in the decoder's `RX MSG` line), accepts hex string commands from clients
 - **Protocol Decoder**: Pattern-matching decoder using `memcmp()` for known message types
 - **MQTT Integration**: Publishes pool state to Home Assistant, supports discovery and commands
 - **HTTP API**: Web interface for status viewing and configuration
@@ -112,6 +112,7 @@ main.c
   │     ├─> firmware_update (check/install from GitHub)
   │     ├─> firmware_version (flag pre-release tags in the version list)
   │     ├─> usage_report (enable/disable from the update page)
+  │     ├─> tcp_bridge (enable/disable the TCP server from the Device page)
   │     ├─> web_origin (cross-site check on every POST)
   │     └─> web_log (/ws/log WebSocket endpoint)
   │           ├─> web_origin (cross-site check on the handshake)

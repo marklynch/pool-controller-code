@@ -11,6 +11,8 @@
 #define MDNS_HOSTNAME                  "poolcontrol"           // Hostname prefix; full hostname is poolcontrol-AABBCC.local
 #define MDNS_INSTANCE_NAME             "Pool Control"          // Friendly name for HTTP service (suffix AABBCC appended at runtime)
 #define MDNS_INSTANCE_DEBUG_NAME       "Pool Control Debug"    // Friendly name for TCP bridge service (suffix AABBCC appended at runtime)
+#define MDNS_BRIDGE_SERVICE            "_pool-bridge"          // TCP bridge service type, advertised only while the bridge is enabled
+#define MDNS_BRIDGE_PROTO              "_tcp"
 
 // Device Identity (used in MQTT discovery)
 #define DEVICE_NAME                    "Pool Controller"
@@ -19,7 +21,7 @@
 
 // HTTP Server
 #define HTTP_SERVER_PORT               80
-#define HTTP_MAX_URI_HANDLERS          28      // Number of endpoint handlers (25 registered; spare for growth)
+#define HTTP_MAX_URI_HANDLERS          28      // Number of endpoint handlers (26 registered; spare for growth)
 #define HTTP_RECV_TIMEOUT_SEC          10      // Timeout for receiving requests
 #define HTTP_SEND_TIMEOUT_SEC          10      // Timeout for sending responses
 #define HTTP_STACK_SIZE                8192    // Stack size for HTTP server task
@@ -27,6 +29,7 @@
 
 // TCP Bridge
 #define TCP_BRIDGE_PORT                7373
+#define TCP_BRIDGE_DEFAULT_ON          0       // Unauthenticated log stream + bus writes: off until enabled on the Device page
 
 // MQTT
 #define MQTT_DEFAULT_PORT              1883    // Default MQTT broker port

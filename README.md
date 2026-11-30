@@ -253,6 +253,8 @@ The page only accepts connections opened by the device's own web UI, so a web pa
 
 The device exposes a raw TCP server on port 7373 that mirrors the device's log output and forwards any bytes you send back onto the bus, so you can monitor activity without a USB cable. Each bus message appears as an `RX MSG` log line in hex, followed by its decoded meaning.
 
+The port has no password, so it is **off by default**. Turn it on with **Enable TCP bridge** on the web UI's **Device** page. It takes effect straight away, no restart needed, and the device advertises the port over mDNS (`_pool-bridge._tcp`) only while it is on. Turning it off drops any connected client.
+
 Connect to it at the device's hostname — `poolcontrol-A1B2C3.local` for a device provisioned via `POOL_A1B2C3`.
 
 **Mac / Linux** — use `nc` (netcat), which is installed by default:

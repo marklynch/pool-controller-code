@@ -12,6 +12,7 @@
 #include "usage_report.h"
 #include "web_log.h"
 #include "web_origin.h"
+#include "tcp_bridge.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_timer.h"
@@ -429,6 +430,11 @@ static const char DEVICE_PAGE_HEALTH[] =
     "</section>"
     "<section class='card'><h2><i class='i i-chart' aria-hidden='true'></i>Anonymous usage reporting</h2>";
 
+// Closes the usage card and opens the TCP bridge card
+static const char DEVICE_PAGE_BRIDGE[] =
+    "</section>"
+    "<section class='card'><h2><i class='i i-terminal' aria-hidden='true'></i>TCP bridge</h2>";
+
 static const char DEVICE_PAGE_TAIL[] =
     "</section>"
     "<section class='card danger'><h2><i class='i i-alert' aria-hidden='true'></i>Danger zone</h2>"
@@ -475,6 +481,12 @@ static const char DEVICE_PAGE_TAIL[] =
     "}).catch(function(){restartReload(s,'Entities cleared.');});});"
     "})();"
     "</script>";
+
+static const char TCP_BRIDGE_DESC[] =
+    "<p>Raw access to the pool bus on TCP port " STR(TCP_BRIDGE_PORT) ", for <code>nc</code> and "
+    "scripts. It streams the full device log and sends any hex frame typed into it to the bus. "
+    "It has no password, so anyone on your network can use it while it is on: leave it off unless "
+    "you need it. The <a href='/log_view'>Debug log</a> page does the same in the browser.</p>";
 
 static const char USAGE_REPORT_DESC[] =
     "<p>Help shape the project by showing how many devices run each "
@@ -541,6 +553,10 @@ static esp_err_t device_get_handler(httpd_req_t *req)
     send_settings_toggle(req, "usageReport", "/usage_report",
                          "Share anonymous usage",
                          usage_report_get_enabled(), USAGE_REPORT_DESC);
+    send_str(req, DEVICE_PAGE_BRIDGE);
+    send_settings_toggle(req, "tcpBridge", "/tcp_bridge",
+                         "Enable TCP bridge",
+                         tcp_bridge_get_enabled(), TCP_BRIDGE_DESC);
     send_str(req, DEVICE_PAGE_TAIL);
     send_page_end(req);
 
@@ -2032,6 +2048,20 @@ static esp_err_t usage_report_post_handler(httpd_req_t *req)
     return toggle_post(req, set_usage_report, usage_report_get_enabled);
 }
 
+// The mDNS advert follows the server, so the bridge is only discoverable
+// while it accepts connections.
+static void set_tcp_bridge(bool enabled)
+{
+    tcp_bridge_set_enabled(enabled);
+    wifi_mdns_set_bridge_advertised(enabled);
+}
+
+// POST /tcp_bridge?enabled=0|1 — turn the TCP bridge server on or off.
+static esp_err_t tcp_bridge_post_handler(httpd_req_t *req)
+{
+    return toggle_post(req, set_tcp_bridge, tcp_bridge_get_enabled);
+}
+
 // POST /reboot — restart the device.
 static esp_err_t reboot_post_handler(httpd_req_t *req)
 {
@@ -2280,7 +2310,8 @@ static esp_err_t log_view_handler(httpd_req_t *req)
         "</div></div>"
         "<p class='lead'>Live firmware log, including an <code>RX MSG</code> line for every bus frame. "
         "The capture is kept in this page only, and is lost on reload. Download it to attach to a bug report. "
-        "Hex frames entered below the log are sent to the bus as-is.</p>"
+        "Hex frames entered below the log are sent to the bus as-is. For <code>nc</code> or scripts, "
+        "turn on the TCP bridge on the <a href='/device'>Device</a> page.</p>"
         "<div class='toolbar'>"
         "<input id='filter' type='search' placeholder='Filter, e.g. RX MSG'>"
         "<small class='muted'><span id='log-dot' class='dot' style='display:inline-block;margin-right:0.4rem'></span>"
@@ -2524,6 +2555,7 @@ static const post_route_t POST_ROUTES[] = {
     { "/update/github",      update_github_post_handler },
     { "/update/auto_check",  update_auto_check_post_handler },
     { "/usage_report",       usage_report_post_handler },
+    { "/tcp_bridge",         tcp_bridge_post_handler },
     { "/reboot",             reboot_post_handler },
     { "/ha-reset",           ha_reset_post_handler },
     { "/unknown_msgs/clear", unknown_msgs_clear_handler },
