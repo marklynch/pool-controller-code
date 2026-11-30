@@ -46,10 +46,14 @@ jobs:
     # workflow_run fires for every Build & Release run, including PR and
     # main-branch builds that produce no release. Only tag builds carry a
     # release to publish; on a tag push workflow_run.head_branch is the tag
-    # name. push and workflow_dispatch always deploy, using the latest release.
+    # name. The triggering run must also be a push: a pull request (including
+    # one from a fork) names its own branch, so a PR branch called "v-..."
+    # would otherwise pass the head_branch check. push and workflow_dispatch
+    # always deploy, using the latest release.
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
       startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-latest
     # The Cloudflare secrets live on this environment, not the repo, so they
