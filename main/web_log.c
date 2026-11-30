@@ -1,6 +1,7 @@
 #include "web_log.h"
 #include "config.h"
 #include "bus.h"
+#include "web_origin.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -9,7 +10,6 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
-#include <strings.h>
 
 static const char *TAG = "WEB_LOG";
 
@@ -226,36 +226,12 @@ static void web_log_sender_task(void *arg)
 // WebSocket endpoint
 // ======================================================
 
-// A browser always sends Origin on a WebSocket handshake, and WebSockets are
-// exempt from the same-origin policy. Without this check any web page open in
-// a browser on the LAN could connect, read the log and write to the bus.
-// Clients that send no Origin (websocat, scripts) aren't browsers and so can't
-// be driven by a third-party page; they get the same access as port 7373.
-static bool origin_allowed(httpd_req_t *req)
-{
-    size_t origin_len = httpd_req_get_hdr_value_len(req, "Origin");
-    if (origin_len == 0) {
-        return true;
-    }
-
-    char origin[WEB_LOG_HOST_MAX];
-    char host[WEB_LOG_HOST_MAX];
-    if (origin_len >= sizeof(origin) ||
-        httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof(origin)) != ESP_OK ||
-        httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) {
-        return false;
-    }
-
-    const char *origin_host = strstr(origin, "://");
-    origin_host = origin_host ? origin_host + 3 : origin;
-    return strcasecmp(origin_host, host) == 0;
-}
-
 static esp_err_t ws_log_handler(httpd_req_t *req)
 {
     if (req->method == HTTP_GET) {
-        if (!origin_allowed(req)) {
-            ESP_LOGW(TAG, "Rejected log viewer from a foreign origin");
+        // WebSockets are exempt from the same-origin policy, so without this
+        // any web page open on the LAN could read the log and write to the bus
+        if (!web_origin_request_allowed(req)) {
             return ESP_FAIL;  // Closes the session
         }
         // Handshake complete — register this socket as a viewer
