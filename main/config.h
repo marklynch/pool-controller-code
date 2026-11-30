@@ -23,6 +23,7 @@
 #define HTTP_RECV_TIMEOUT_SEC          10      // Timeout for receiving requests
 #define HTTP_SEND_TIMEOUT_SEC          10      // Timeout for sending responses
 #define HTTP_STACK_SIZE                8192    // Stack size for HTTP server task
+#define WEB_ORIGIN_HEADER_MAX          96      // Buffer for the Origin/Host headers checked on POSTs and /ws/log (web_origin.c)
 
 // TCP Bridge
 #define TCP_BRIDGE_PORT                7373
@@ -148,7 +149,6 @@
 #define WEB_LOG_TX_PREFIX              "TX "   // Page -> device frame: "TX <hex>" sends <hex> to the bus
 #define WEB_LOG_RX_MAX                 (3 + 3 * BUS_MESSAGE_MAX_SIZE)  // Largest frame accepted from the page: prefix + a full frame as spaced hex
 #define WEB_LOG_TX_QUEUE_LEN           2       // Bus sends queued from the page while one is in progress
-#define WEB_LOG_HOST_MAX               96      // Buffer for the Origin/Host headers checked on connect
 #define WEB_LOG_MAX_CLIENTS            2       // Concurrent viewers; a new one evicts the oldest
 #define WEB_LOG_FLUSH_MS               100     // Sender batches lines for this long between frames
 #define WEB_LOG_TASK_STACK             4096    // Sender task stack: bus_send_message's parse + hex-log buffers, plus the logging path

@@ -44,6 +44,7 @@ Requires ESP-IDF v5.5+ with environment sourced (`. $IDF_PATH/export.sh`).
 - **nvs_settings.c/.h**: Single-u8 NVS settings helpers (`nvs_settings_get_u8`, `nvs_settings_set_u8`), for modules that persist a flag in their own namespace
 - **web_handlers.c/.h**: HTTP server endpoints (status, provisioning, MQTT config) and the web UI pages. Every page goes through `send_page_start`/`send_page_end` (shell plus the grouped sidebar from `NAV_ITEMS`); chunks go out via `send_str`, which skips empty strings since a zero-length chunk ends the response, and JSON replies via `send_json`. Styling builds on Oat (`static/oat.min.css`) with the project theme, light/dark tokens and icon masks in `static/app.css`; helpers shared by pages live in `static/app.js` (alerts, restart confirmation and countdown (`confirmRestart`, `restartReload`, used by every action that restarts the device), settings switches, date and download-name formatting, message and resync summaries); put anything a second page needs there rather than in a page's inline script. Both are linked with `?v=<ELF hash>` so a new build is never served a cached older copy
 - **web_log.c/.h**: Live log feed for the web UI's Debug Log page (`/log_view`). The log vprintf hook (in `tcp_bridge.c`) copies each formatted line into a fixed ring buffer, without blocking, while a viewer is connected. A sender task batches the lines to the `/ws/log` WebSocket clients via `httpd_queue_work`, and also transmits `TX <hex>` frames the page sends (queued from the WS handler so a slow bus send never stalls httpd). Connections from a foreign `Origin` are rejected. The capture itself lives only in the browser
+- **web_origin.c/.h**: Cross-site request check for every POST and the `/ws/log` handshake. A request with an `Origin` must be same-origin, and its `Host` must be an IP address or this device's `<mdns-hostname>.local` (any host while the rescue portal is up); requests without `Origin` (scripts, tools) pass. POSTs are registered from the `POST_ROUTES` table in `web_handlers.c` behind `post_guard`, so add new POST endpoints there. Host-tested
 - **led_helper.c/.h**: WS2812 LED control for status indication
 - **heap_monitor.c/.h**: Low-priority task that periodically logs heap stats (free, min-free watermark, largest block) for leak/fragmentation diagnostics
 
@@ -111,7 +112,9 @@ main.c
   │     ├─> firmware_update (check/install from GitHub)
   │     ├─> firmware_version (flag pre-release tags in the version list)
   │     ├─> usage_report (enable/disable from the update page)
+  │     ├─> web_origin (cross-site check on every POST)
   │     └─> web_log (/ws/log WebSocket endpoint)
+  │           ├─> web_origin (cross-site check on the handshake)
   │           └─> bus (send hex frames typed into the Debug Log page)
   ├─> led_helper (status LED)
   └─> heap_monitor (periodic heap-stats logging)

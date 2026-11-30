@@ -11,6 +11,7 @@
 #include "firmware_version.h"
 #include "usage_report.h"
 #include "web_log.h"
+#include "web_origin.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_timer.h"
@@ -2454,12 +2455,6 @@ static const httpd_uri_t scan_uri = {
     .handler = scan_get_handler
 };
 
-static const httpd_uri_t provision_uri = {
-    .uri = "/provision",
-    .method = HTTP_POST,
-    .handler = provision_post_handler
-};
-
 static const httpd_uri_t status_uri = {
     .uri = "/status",
     .method = HTTP_GET,
@@ -2484,22 +2479,10 @@ static const httpd_uri_t mqtt_config_get_uri = {
     .handler = mqtt_config_get_handler
 };
 
-static const httpd_uri_t mqtt_config_post_uri = {
-    .uri = "/mqtt_config",
-    .method = HTTP_POST,
-    .handler = mqtt_config_post_handler
-};
-
 static const httpd_uri_t update_get_uri = {
     .uri = "/update",
     .method = HTTP_GET,
     .handler = update_get_handler
-};
-
-static const httpd_uri_t update_post_uri = {
-    .uri = "/update",
-    .method = HTTP_POST,
-    .handler = update_post_handler
 };
 
 static const httpd_uri_t update_check_uri = {
@@ -2508,46 +2491,10 @@ static const httpd_uri_t update_check_uri = {
     .handler = update_check_handler
 };
 
-static const httpd_uri_t update_github_uri = {
-    .uri = "/update/github",
-    .method = HTTP_POST,
-    .handler = update_github_post_handler
-};
-
-static const httpd_uri_t update_auto_check_uri = {
-    .uri = "/update/auto_check",
-    .method = HTTP_POST,
-    .handler = update_auto_check_post_handler
-};
-
-static const httpd_uri_t usage_report_post_uri = {
-    .uri = "/usage_report",
-    .method = HTTP_POST,
-    .handler = usage_report_post_handler
-};
-
-static const httpd_uri_t reboot_post_uri = {
-    .uri = "/reboot",
-    .method = HTTP_POST,
-    .handler = reboot_post_handler
-};
-
-static const httpd_uri_t ha_reset_post_uri = {
-    .uri = "/ha-reset",
-    .method = HTTP_POST,
-    .handler = ha_reset_post_handler
-};
-
 static const httpd_uri_t unknown_msgs_json_uri = {
     .uri = "/unknown_msgs",
     .method = HTTP_GET,
     .handler = unknown_msgs_json_handler
-};
-
-static const httpd_uri_t unknown_msgs_clear_uri = {
-    .uri = "/unknown_msgs/clear",
-    .method = HTTP_POST,
-    .handler = unknown_msgs_clear_handler
 };
 
 static const httpd_uri_t log_view_uri = {
@@ -2561,6 +2508,36 @@ static const httpd_uri_t unknown_msgs_view_uri = {
     .method = HTTP_GET,
     .handler = unknown_msgs_view_handler
 };
+
+// Every POST changes state, so all of them are registered through
+// post_guard, which runs the route's handler only for a request that passes
+// the cross-site check (web_origin.h)
+typedef struct {
+    const char *uri;
+    esp_err_t (*handler)(httpd_req_t *req);
+} post_route_t;
+
+static const post_route_t POST_ROUTES[] = {
+    { "/provision",          provision_post_handler },
+    { "/mqtt_config",        mqtt_config_post_handler },
+    { "/update",             update_post_handler },
+    { "/update/github",      update_github_post_handler },
+    { "/update/auto_check",  update_auto_check_post_handler },
+    { "/usage_report",       usage_report_post_handler },
+    { "/reboot",             reboot_post_handler },
+    { "/ha-reset",           ha_reset_post_handler },
+    { "/unknown_msgs/clear", unknown_msgs_clear_handler },
+};
+
+static esp_err_t post_guard(httpd_req_t *req)
+{
+    if (!web_origin_request_allowed(req)) {
+        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Cross-site request rejected");
+        return ESP_FAIL;
+    }
+    const post_route_t *route = (const post_route_t *)req->user_ctx;
+    return route->handler(req);
+}
 
 
 
@@ -2730,23 +2707,24 @@ esp_err_t web_handlers_register(httpd_handle_t server)
     httpd_register_uri_handler(server, &root_uri);
     httpd_register_uri_handler(server, &wifi_uri);
     httpd_register_uri_handler(server, &scan_uri);
-    httpd_register_uri_handler(server, &provision_uri);
     httpd_register_uri_handler(server, &status_uri);
     httpd_register_uri_handler(server, &status_view_uri);
     httpd_register_uri_handler(server, &device_uri);
     httpd_register_uri_handler(server, &mqtt_config_get_uri);
-    httpd_register_uri_handler(server, &mqtt_config_post_uri);
     httpd_register_uri_handler(server, &update_get_uri);
-    httpd_register_uri_handler(server, &update_post_uri);
     httpd_register_uri_handler(server, &update_check_uri);
-    httpd_register_uri_handler(server, &update_github_uri);
-    httpd_register_uri_handler(server, &update_auto_check_uri);
-    httpd_register_uri_handler(server, &usage_report_post_uri);
-    httpd_register_uri_handler(server, &reboot_post_uri);
-    httpd_register_uri_handler(server, &ha_reset_post_uri);
     httpd_register_uri_handler(server, &unknown_msgs_json_uri);
-    httpd_register_uri_handler(server, &unknown_msgs_clear_uri);
     httpd_register_uri_handler(server, &unknown_msgs_view_uri);
+    // httpd copies the URI and handler fields, so a stack descriptor is fine
+    for (size_t i = 0; i < sizeof(POST_ROUTES) / sizeof(POST_ROUTES[0]); i++) {
+        httpd_uri_t post_uri = {
+            .uri      = POST_ROUTES[i].uri,
+            .method   = HTTP_POST,
+            .handler  = post_guard,
+            .user_ctx = (void *)&POST_ROUTES[i],
+        };
+        httpd_register_uri_handler(server, &post_uri);
+    }
     httpd_register_uri_handler(server, &log_view_uri);
     web_log_register(server);                                 // /ws/log WebSocket
     httpd_register_uri_handler(server, &static_files_uri);  // /static/* wildcard
