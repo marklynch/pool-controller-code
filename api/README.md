@@ -98,8 +98,10 @@ curl -i -X POST https://api.poolcontrol.io/v1/usage \
 curl -i -X DELETE https://api.poolcontrol.io/v1/usage/0000000000000000   # expect 204
 ```
 
-Optional: add a Cloudflare rate-limiting rule on `/v1/usage` (for example 10
-requests a minute per IP) to cap junk writes.
+Add a Cloudflare rate-limiting rule on `/v1/usage` (for example 10 requests a
+minute per IP) to cap junk writes. The API is unauthenticated, and this rule is
+what limits how fast anyone can pad the counts, so treat it as part of the
+deploy rather than an extra.
 
 ## Queries
 
