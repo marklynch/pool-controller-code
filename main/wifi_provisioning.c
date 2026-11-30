@@ -5,6 +5,7 @@
 #include "led_helper.h"
 #include "dns_server.h"
 #include "device_serial.h"
+#include "tcp_bridge.h"
 
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -31,6 +32,7 @@ static EventGroupHandle_t s_wifi_event_group = NULL;
 static bool s_provisioning_active = false;
 static bool s_wifi_connected = false;
 static bool s_mdns_started = false;
+static char s_bridge_instance_name[40];   // mDNS instance name of the _pool-bridge service
 static httpd_handle_t s_httpd_handle = NULL;
 static int s_wifi_retry_count = 0;
 static int s_auth_failures = 0;
@@ -129,6 +131,43 @@ static void wifi_retry_timer_callback(TimerHandle_t xTimer)
 // mDNS Service
 // ======================================================
 
+// Advertise the TCP bridge as _pool-bridge._tcp. Idempotent.
+static void add_bridge_service(void)
+{
+    if (mdns_service_exists(MDNS_BRIDGE_SERVICE, MDNS_BRIDGE_PROTO, NULL)) {
+        return;
+    }
+    const esp_app_desc_t *app_desc = esp_app_get_description();
+    char serial[DEVICE_SERIAL_LEN];
+    device_get_serial(serial, sizeof(serial));
+    mdns_txt_item_t tcp_bridge_txt[] = {
+        {"protocol", "pool-controller-bus"},
+        {"version",  "1.0"},
+        {"id", serial},
+        {"fw", app_desc->version},
+    };
+    if (mdns_service_add(s_bridge_instance_name, MDNS_BRIDGE_SERVICE, MDNS_BRIDGE_PROTO, TCP_BRIDGE_PORT,
+                         tcp_bridge_txt, sizeof(tcp_bridge_txt) / sizeof(mdns_txt_item_t)) != ESP_OK) {
+        ESP_LOGW(TAG, "mDNS: failed to register pool-bridge service");
+        return;
+    }
+    ESP_LOGI(TAG, "  - Pool Bridge service: tcp://%s.local:%d (%s)",
+             s_mdns_hostname, TCP_BRIDGE_PORT, s_bridge_instance_name);
+}
+
+void wifi_mdns_set_bridge_advertised(bool advertised)
+{
+    if (!s_mdns_started) {
+        return;  // start_mdns_service() reads the setting when it runs
+    }
+    if (advertised) {
+        add_bridge_service();
+    } else if (mdns_service_exists(MDNS_BRIDGE_SERVICE, MDNS_BRIDGE_PROTO, NULL)) {
+        mdns_service_remove(MDNS_BRIDGE_SERVICE, MDNS_BRIDGE_PROTO);
+        ESP_LOGI(TAG, "mDNS: pool-bridge service withdrawn");
+    }
+}
+
 static void start_mdns_service(void)
 {
     // Reconnects are routine now that the station retries indefinitely; the
@@ -150,12 +189,11 @@ static void start_mdns_service(void)
 
     char hostname[32];
     char instance_name[32];
-    char debug_instance_name[40];
     snprintf(hostname,            sizeof(hostname),
              "%s-%02X%02X%02X", MDNS_HOSTNAME, mac[3], mac[4], mac[5]);
     snprintf(instance_name,       sizeof(instance_name),
              "%s %02X%02X%02X", MDNS_INSTANCE_NAME, mac[3], mac[4], mac[5]);
-    snprintf(debug_instance_name, sizeof(debug_instance_name),
+    snprintf(s_bridge_instance_name, sizeof(s_bridge_instance_name),
              "%s %02X%02X%02X", MDNS_INSTANCE_DEBUG_NAME, mac[3], mac[4], mac[5]);
 
     // Cache hostname for use elsewhere (e.g. web UI)
@@ -170,7 +208,7 @@ static void start_mdns_service(void)
 
     ESP_LOGI(TAG, "mDNS started - accessible at %s.local (%s)", hostname, instance_name);
 
-    // Shared TXT record values
+    // TXT record values for the HTTP service
     const esp_app_desc_t *app_desc = esp_app_get_description();
     char serial[DEVICE_SERIAL_LEN];
     device_get_serial(serial, sizeof(serial));
@@ -186,18 +224,10 @@ static void start_mdns_service(void)
     }
     ESP_LOGI(TAG, "  - HTTP service: http://%s.local:%d", hostname, HTTP_SERVER_PORT);
 
-    // Advertise TCP bridge service (custom service type)
-    mdns_txt_item_t tcp_bridge_txt[] = {
-        {"protocol", "pool-controller-bus"},
-        {"version",  "1.0"},
-        {"id", serial},
-        {"fw", app_desc->version},
-    };
-    if (mdns_service_add(debug_instance_name, "_pool-bridge", "_tcp", TCP_BRIDGE_PORT,
-                         tcp_bridge_txt, sizeof(tcp_bridge_txt) / sizeof(mdns_txt_item_t)) != ESP_OK) {
-        ESP_LOGW(TAG, "mDNS: failed to register pool-bridge service");
+    // The TCP bridge is advertised only while its server is enabled
+    if (tcp_bridge_get_enabled()) {
+        add_bridge_service();
     }
-    ESP_LOGI(TAG, "  - Pool Bridge service: tcp://%s.local:%d (%s)", hostname, TCP_BRIDGE_PORT, debug_instance_name);
 
     s_mdns_started = true;
 }

@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 ### Deprecated
 ### Security
+- Changed the TCP debug port 7373 to be off by default, since it has no password and lets anyone on the LAN read the device log and write to the bus. Turn it on with the new **Enable TCP bridge** switch on the Device page; it takes effect without a restart, and the `_pool-bridge._tcp` mDNS service is advertised only while it is on. Bus monitoring, MQTT and the web UI are unaffected
 - Fixed other web pages open in a browser on the LAN being able to change settings, install firmware or restart the device through the web UI, including by DNS rebinding. Every POST and the Debug log WebSocket now reject a browser request whose `Origin` doesn't match its `Host`, or whose `Host` isn't an IP address or the device's `.local` name (any name is accepted while the rescue portal is up). As a result these no longer work through a custom DNS name or a reverse proxy that rewrites `Host`
 
 

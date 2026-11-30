@@ -58,10 +58,30 @@ typedef struct {
 } tcp_bridge_config_t;
 
 /**
+ * Load the stored "TCP server enabled" setting (default TCP_BRIDGE_DEFAULT_ON).
+ * Call before WiFi starts, since mDNS reads it when it registers its services.
+ */
+void tcp_bridge_init(void);
+
+/**
+ * Whether the TCP server (port 7373) is enabled. Bus reading and decoding run
+ * either way; this only controls the network listener and its log mirror.
+ */
+bool tcp_bridge_get_enabled(void);
+
+/**
+ * Enable or disable the TCP server and store the setting. Takes effect on the
+ * bridge task's next loop: disabling drops any connected client and closes
+ * the listening socket. Does not touch the mDNS advertisement.
+ */
+void tcp_bridge_set_enabled(bool enabled);
+
+/**
  * Start the TCP bridge server
  *
  * Creates a FreeRTOS task that:
- * - Listens for TCP clients on the configured port
+ * - Reads and decodes the bus (always)
+ * - Listens for TCP clients on the configured port (while enabled)
  * - Forwards UART data to connected TCP clients as hex strings
  * - Accepts hex string commands from TCP clients and sends to UART
  *
