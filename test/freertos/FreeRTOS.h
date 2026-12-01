@@ -9,6 +9,7 @@
 #define FREERTOS_H
 
 #include <stdint.h>
+#include <assert.h>
 
 // FreeRTOS tick type
 typedef uint32_t TickType_t;
@@ -23,6 +24,8 @@ typedef uint32_t TickType_t;
 #define pdTRUE  1
 #define pdFALSE 0
 #define pdPASS  1
+
+#define configASSERT(x) assert(x)
 
 // Base types
 typedef long BaseType_t;

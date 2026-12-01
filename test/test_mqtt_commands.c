@@ -903,6 +903,23 @@ void test_chlor_orp_setpoint(void)
     send_cmd("chlorinator/orp_setpoint/set", "680.0");
     TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0xA8 && s_uart_buf[12] == 0x02,
                 "chlorinator/orp_setpoint/set 680.0: decimal form accepted");
+
+    // Values off the 5 mV step are rounded to the nearest one
+    send_cmd("chlorinator/orp_setpoint/set", "673");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0xA3 && s_uart_buf[12] == 0x02 && s_uart_buf[13] == 0xA7,
+                "chlorinator/orp_setpoint/set 673: rounded up to 675 with matching checksum");
+    send_cmd("chlorinator/orp_setpoint/set", "672");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x9E && s_uart_buf[12] == 0x02,
+                "chlorinator/orp_setpoint/set 672: rounded down to 670");
+    send_cmd("chlorinator/orp_setpoint/set", "672.5");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0xA3 && s_uart_buf[12] == 0x02,
+                "chlorinator/orp_setpoint/set 672.5: halfway rounds up to 675");
+    send_cmd("chlorinator/orp_setpoint/set", "798");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x20 && s_uart_buf[12] == 0x03,
+                "chlorinator/orp_setpoint/set 798: rounded to the 800 limit, not past it");
+    send_cmd("chlorinator/orp_setpoint/set", "601");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x58 && s_uart_buf[12] == 0x02,
+                "chlorinator/orp_setpoint/set 601: rounded to the 600 limit");
 }
 
 void test_chlor_setpoint_rejected(void)

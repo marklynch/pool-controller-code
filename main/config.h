@@ -99,7 +99,7 @@
 #define CHLOR_PH_SETPOINT_MAX          8.0     // Maximum allowable pH setpoint
 #define CHLOR_ORP_SETPOINT_MIN_MV      600     // Minimum allowable ORP setpoint (mV)
 #define CHLOR_ORP_SETPOINT_MAX_MV      800     // Maximum allowable ORP setpoint (mV)
-#define CHLOR_ORP_SETPOINT_STEP_MV     5       // ORP step the Touchscreen uses (mV)
+#define CHLOR_ORP_SETPOINT_STEP_MV     5       // ORP step the Touchscreen uses (mV); HA values are rounded to it
 
 #define MAX_CHANNELS                   8       // Maximum number of controllable channels
 #define MAX_HEATERS                    2       // Maximum number of heaters
@@ -152,9 +152,10 @@
 #define TCP_LINE_BUFFER_SIZE           512     // Line buffering for TCP bridge
 // Bus reader/decoder task stack. Decoding a frame can publish to MQTT, including
 // a Home Assistant discovery config and its log line, all on this stack: a
-// chlorinator setpoint peaks at about 8.3 KB (-fstack-usage on the C6), since
-// the handler holds a pool_state_t copy (~2.6 KB) while it publishes.
-#define TCP_TASK_STACK_SIZE            12288   // TCP bridge task stack size
+// chlorinator setpoint peaks at about 5.6 KB (-fstack-usage on the C6). The
+// handlers publish straight from the live state rather than a pool_state_t
+// copy (~2.5 KB each), so keep it that way or re-measure.
+#define TCP_TASK_STACK_SIZE            8192    // TCP bridge task stack size
 #define TCP_TASK_PRIORITY              5       // TCP bridge task priority
 
 // ======================================================

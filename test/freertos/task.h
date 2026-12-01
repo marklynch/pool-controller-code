@@ -14,4 +14,7 @@ BaseType_t xTaskCreate(void (*task)(void *), const char *name, uint32_t stack_de
 void vTaskDelay(TickType_t ticks);
 void vTaskDelete(TaskHandle_t task);
 
+// Host tests are single-threaded: every caller is the same "task".
+static inline TaskHandle_t xTaskGetCurrentTaskHandle(void) { return (TaskHandle_t)1; }
+
 #endif // TASK_H

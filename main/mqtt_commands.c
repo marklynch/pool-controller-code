@@ -614,7 +614,11 @@ static void handle_chlor_setpoint_command(uint8_t slot, const char *payload, int
         ESP_LOGE(TAG, "%s setpoint out of range: \"%s\" (valid: %g-%g)", what, value_str, min, max);
         return;
     }
-    uint16_t value = (uint16_t)(parsed * (is_ph ? CHLOR_PH_SCALE : 1) + 0.5);
+    // Round to the nearest step the Touchscreen offers: 0.1 pH (one wire unit)
+    // or 5 mV. The range limits are whole steps, so rounding stays in range.
+    const double scale = is_ph ? CHLOR_PH_SCALE : 1;
+    const int step = is_ph ? 1 : CHLOR_ORP_SETPOINT_STEP_MV;
+    uint16_t value = (uint16_t)((int)(parsed * scale / step + 0.5) * step);
     uint8_t lo = value & 0xFF;
     uint8_t hi = value >> 8;
 
@@ -632,7 +636,11 @@ static void handle_chlor_setpoint_command(uint8_t slot, const char *payload, int
         0x03              // END
     };
 
-    ESP_LOGI(TAG, "Requesting chlorinator %s setpoint %s", what, value_str);
+    if (is_ph) {
+        ESP_LOGI(TAG, "Requesting chlorinator pH setpoint %.1f", value / (double)CHLOR_PH_SCALE);
+    } else {
+        ESP_LOGI(TAG, "Requesting chlorinator ORP setpoint %d mV", value);
+    }
     send_uart_command(cmd, sizeof(cmd));
 }
 

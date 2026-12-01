@@ -444,7 +444,10 @@ static inline bool separate_pool_spa_modes_off(const pool_state_t *state)
     return state->separate_pool_spa_modes_valid && !state->separate_pool_spa_modes;
 }
 
-// Global pool state (defined in main.c)
+// Global pool state (defined in main.c).
+// Only the bus task writes it (the message decoder and the resync counters),
+// always holding s_pool_state_mutex. The bus task reads it without the lock;
+// every other task must take the mutex to read it, and must never write it.
 extern pool_state_t s_pool_state;
 extern SemaphoreHandle_t s_pool_state_mutex;
 
