@@ -8,7 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- Added Home Assistant control of the chlorinator's pH and ORP setpoints. The `pH Setpoint` and `ORP Setpoint` entities are now numbers, replacing the read-only sensors, so they change entity ID from `sensor.…` to `number.…` and dashboards or automations using the old IDs need updating. Home Assistant accepts pH 7.0–8.0 and ORP 600–800 mV (rounded to the Touchscreen's 5 mV steps), narrower than the Touchscreen's pH 4.0–10.0 and ORP 200–900 mV, so a mistyped or automated value can't set an extreme target. A new value shows once the chlorinator confirms it in its next report, up to a minute later
+- Added decoding of the chlorinator setpoint request (CMD `0x1E`) the Touchscreen sends when a pH or ORP setpoint is changed on its screen, so it shows in the log as e.g. "Chlorinator pH setpoint request - 7.4" instead of an unknown message
 ### Changed
+- Reduced the bus decoder's stack use by about 2.5 KB per message by publishing state changes straight from the live pool state instead of copying the whole state first, leaving more headroom on the bus task's 8 KB stack
 ### Fixed
 ### Removed
 ### Deprecated

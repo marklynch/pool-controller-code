@@ -850,6 +850,104 @@ void test_channel_mode_unknown_payload(void)
 }
 
 // ======================================================
+// Chlorinator setpoint tests
+// ======================================================
+
+void test_chlor_ph_setpoint(void)
+{
+    // Frame confirmed on a RolaChem: slot 0x01, 74 = pH 7.4, checksum 0x01+0x4A+0x00
+    send_cmd("chlorinator/ph_setpoint/set", "7.4");
+    uint8_t expected[] = {
+        0x02, 0xAC, 0x1D, 0xFF, 0xFF, 0x80, 0x00,
+        0x1E, 0x0F, 0x76,
+        0x01, 0x4A, 0x00,
+        0x4B,
+        0x03
+    };
+    TEST_ASSERT(s_uart_calls == 1, "chlorinator/ph_setpoint/set 7.4: exactly one UART write");
+    TEST_ASSERT(s_uart_len == sizeof(expected), "chlorinator/ph_setpoint/set 7.4: correct length");
+    TEST_ASSERT(memcmp(s_uart_buf, expected, sizeof(expected)) == 0, "chlorinator/ph_setpoint/set 7.4: correct bytes");
+    TEST_ASSERT(s_read_back_calls == 0, "chlorinator/ph_setpoint/set 7.4: no register read-back");
+
+    send_cmd("chlorinator/ph_setpoint/set", "7.0");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 70 && s_uart_buf[12] == 0,
+                "chlorinator/ph_setpoint/set 7.0: lower limit sent as 70");
+    send_cmd("chlorinator/ph_setpoint/set", "8");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 80, "chlorinator/ph_setpoint/set 8: upper limit sent as 80");
+    // 7.3 x 10 is just below 73 as a double; it must still round to 73.
+    send_cmd("chlorinator/ph_setpoint/set", "7.3");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 73, "chlorinator/ph_setpoint/set 7.3: sent as 73");
+}
+
+void test_chlor_orp_setpoint(void)
+{
+    // slot 0x02, 670 mV = 0x029E, checksum 0x02+0x9E+0x02 = 0xA2
+    send_cmd("chlorinator/orp_setpoint/set", "670");
+    uint8_t expected[] = {
+        0x02, 0xAC, 0x1D, 0xFF, 0xFF, 0x80, 0x00,
+        0x1E, 0x0F, 0x76,
+        0x02, 0x9E, 0x02,
+        0xA2,
+        0x03
+    };
+    TEST_ASSERT(s_uart_calls == 1, "chlorinator/orp_setpoint/set 670: exactly one UART write");
+    TEST_ASSERT(memcmp(s_uart_buf, expected, sizeof(expected)) == 0, "chlorinator/orp_setpoint/set 670: correct bytes");
+
+    send_cmd("chlorinator/orp_setpoint/set", "800");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x20 && s_uart_buf[12] == 0x03,
+                "chlorinator/orp_setpoint/set 800: upper limit accepted");
+    send_cmd("chlorinator/orp_setpoint/set", "600");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x58 && s_uart_buf[12] == 0x02,
+                "chlorinator/orp_setpoint/set 600: lower limit accepted");
+
+    send_cmd("chlorinator/orp_setpoint/set", "680.0");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0xA8 && s_uart_buf[12] == 0x02,
+                "chlorinator/orp_setpoint/set 680.0: decimal form accepted");
+
+    // Values off the 5 mV step are rounded to the nearest one
+    send_cmd("chlorinator/orp_setpoint/set", "673");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0xA3 && s_uart_buf[12] == 0x02 && s_uart_buf[13] == 0xA7,
+                "chlorinator/orp_setpoint/set 673: rounded up to 675 with matching checksum");
+    send_cmd("chlorinator/orp_setpoint/set", "672");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x9E && s_uart_buf[12] == 0x02,
+                "chlorinator/orp_setpoint/set 672: rounded down to 670");
+    send_cmd("chlorinator/orp_setpoint/set", "672.5");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0xA3 && s_uart_buf[12] == 0x02,
+                "chlorinator/orp_setpoint/set 672.5: halfway rounds up to 675");
+    send_cmd("chlorinator/orp_setpoint/set", "798");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x20 && s_uart_buf[12] == 0x03,
+                "chlorinator/orp_setpoint/set 798: rounded to the 800 limit, not past it");
+    send_cmd("chlorinator/orp_setpoint/set", "601");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x58 && s_uart_buf[12] == 0x02,
+                "chlorinator/orp_setpoint/set 601: rounded to the 600 limit");
+}
+
+void test_chlor_setpoint_rejected(void)
+{
+    static const struct { const char *topic, *payload; } BAD[] = {
+        {"chlorinator/ph_setpoint/set",  "6.9"},
+        {"chlorinator/ph_setpoint/set",  "8.1"},
+        {"chlorinator/ph_setpoint/set",  "4.0"},   // Touchscreen minimum
+        {"chlorinator/ph_setpoint/set",  "10.0"},  // Touchscreen maximum
+        {"chlorinator/ph_setpoint/set",  "7.4x"},
+        {"chlorinator/ph_setpoint/set",  ""},
+        {"chlorinator/ph_setpoint/set",  "nan"},
+        {"chlorinator/ph_setpoint/set",  "inf"},
+        {"chlorinator/orp_setpoint/set", "595"},
+        {"chlorinator/orp_setpoint/set", "805"},
+        {"chlorinator/orp_setpoint/set", "200"},   // Touchscreen minimum
+        {"chlorinator/orp_setpoint/set", "900"},   // Touchscreen maximum
+        {"chlorinator/orp_setpoint/set", "-670"},
+    };
+    for (size_t i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++) {
+        send_cmd(BAD[i].topic, BAD[i].payload);
+        char msg[96];
+        snprintf(msg, sizeof(msg), "%s \"%s\": rejected, no UART write", BAD[i].topic, BAD[i].payload);
+        TEST_ASSERT(s_uart_calls == 0, msg);
+    }
+}
+
+// ======================================================
 // Valve tests
 // ======================================================
 
@@ -974,6 +1072,11 @@ int main(void)
     test_heater2_spa_setpoint();
     test_temperature_out_of_range();
     test_temperature_invalid();
+
+    printf("\n--- Chlorinator Setpoint Tests ---\n");
+    test_chlor_ph_setpoint();
+    test_chlor_orp_setpoint();
+    test_chlor_setpoint_rejected();
 
     printf("\n--- Light Tests ---\n");
     test_light_1_on();

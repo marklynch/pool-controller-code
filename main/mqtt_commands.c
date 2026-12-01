@@ -579,6 +579,72 @@ static void handle_heater_setpoint_command(int index, bool is_pool,
 }
 
 // ======================================================
+// Chlorinator Setpoints
+// ======================================================
+
+// pH or ORP setpoint request (CMD 0x1E). Nothing is read back: the
+// chlorinator reports the value it took in its next CMD 0x1D cycle (~60 s),
+// and that is what updates the state.
+static void handle_chlor_setpoint_command(uint8_t slot, const char *payload, int payload_len)
+{
+    const bool is_ph = slot == CHLOR_SLOT_PH;
+    const char *what = is_ph ? "pH" : "ORP";
+
+    char value_str[16];
+    if (payload_len <= 0 || payload_len >= (int)sizeof(value_str)) {
+        ESP_LOGE(TAG, "Invalid %s setpoint payload length", what);
+        return;
+    }
+    memcpy(value_str, payload, payload_len);
+    value_str[payload_len] = '\0';
+
+    // Home Assistant sends the number as decimal text, e.g. "7.4" or "670".
+    char *endptr;
+    double parsed = strtod(value_str, &endptr);
+    if (endptr == value_str || *endptr != '\0') {
+        ESP_LOGE(TAG, "Invalid %s setpoint value: \"%s\"", what, value_str);
+        return;
+    }
+
+    // Range-check before converting to wire units (pH x 10, or mV); the
+    // negated comparison also rejects NaN.
+    const double min = is_ph ? CHLOR_PH_SETPOINT_MIN : CHLOR_ORP_SETPOINT_MIN_MV;
+    const double max = is_ph ? CHLOR_PH_SETPOINT_MAX : CHLOR_ORP_SETPOINT_MAX_MV;
+    if (!(parsed >= min && parsed <= max)) {
+        ESP_LOGE(TAG, "%s setpoint out of range: \"%s\" (valid: %g-%g)", what, value_str, min, max);
+        return;
+    }
+    // Round to the nearest step the Touchscreen offers: 0.1 pH (one wire unit)
+    // or 5 mV. The range limits are whole steps, so rounding stays in range.
+    const double scale = is_ph ? CHLOR_PH_SCALE : 1;
+    const int step = is_ph ? 1 : CHLOR_ORP_SETPOINT_STEP_MV;
+    uint16_t value = (uint16_t)((int)(parsed * scale / step + 0.5) * step);
+    uint8_t lo = value & 0xFF;
+    uint8_t hi = value >> 8;
+
+    // Pattern: 02 AC 1D FF FF 80 00 1E 0F 76 [SLOT] [VAL_LO] [VAL_HI] [CHECKSUM] 03
+    uint8_t cmd[] = {
+        0x02,             // START
+        SELF_DEVICE_ID_HI, SELF_DEVICE_ID_LO,   // SOURCE: this firmware (Pool Controller ESP32)
+        0xFF, 0xFF,       // DEST: Broadcast
+        0x80, 0x00,       // CONTROL
+        0x1E, 0x0F,       // CMD, LEN
+        0x00,             // HDR checksum, filled in by send_uart_command
+        slot,             // Slot (0x01=pH, 0x02=ORP)
+        lo, hi,           // Value (little-endian)
+        (uint8_t)(slot + lo + hi), // Checksum
+        0x03              // END
+    };
+
+    if (is_ph) {
+        ESP_LOGI(TAG, "Requesting chlorinator pH setpoint %.1f", value / (double)CHLOR_PH_SCALE);
+    } else {
+        ESP_LOGI(TAG, "Requesting chlorinator ORP setpoint %d mV", value);
+    }
+    send_uart_command(cmd, sizeof(cmd));
+}
+
+// ======================================================
 // Valve Control
 // ======================================================
 
@@ -730,6 +796,12 @@ void mqtt_handle_command(const char *topic, int topic_len, const char *data, int
         } else {
             ESP_LOGE(TAG, "Invalid heater topic: %s", cmd_topic);
         }
+    }
+    else if (strcmp(cmd_topic, "chlorinator/ph_setpoint/set") == 0) {
+        handle_chlor_setpoint_command(CHLOR_SLOT_PH, data, data_len);
+    }
+    else if (strcmp(cmd_topic, "chlorinator/orp_setpoint/set") == 0) {
+        handle_chlor_setpoint_command(CHLOR_SLOT_ORP, data, data_len);
     }
     else if (strncmp(cmd_topic, "system/power/set", 16) == 0) {
         handle_system_power_command(data, data_len);

@@ -31,6 +31,7 @@ This document describes the proprietary serial protocol used by the Connect 10 p
   - [0x1A — Heater Toggle Command ✅](#0x1a--heater-toggle-command-)
   - [0x1B — Pump Button Activity ✅](#0x1b--pump-button-activity-)
   - [0x1D — Chlorinator Setpoint ⚠️](#0x1d--chlorinator-setpoint-️)
+  - [0x1E — Chlorinator Setpoint Request ✅](#0x1e--chlorinator-setpoint-request-)
   - [0x1F — Chlorinator Reading ✅](#0x1f--chlorinator-reading-)
   - [0x25 — Valve Sync ✅](#0x25--valve-sync-)
   - [0x26 — Configuration ⚠️](#0x26--configuration-️)
@@ -244,6 +245,7 @@ Click any CMD in the first column to jump to the full section in [Commands](#com
 | [`0x1B`](#0x1b--pump-button-activity-)                         | Pump Button Activity                | `0x00A0` Viron XT Pump → Broadcast                                      | Speed button pressed on pump (Low/Med/High)                                                  | Yes (log-only)          |
 | [`0x19`](#0x19--temperature-setpoint-command-)                 | Temperature Setpoint Command        | `0x00F0` Gateway, `0x0050` Touchscreen, `0xAC1D` → Broadcast           | Sub-dispatched by slot byte (`0x01`/`0x02` Pool/Spa from Gateway, `0x03` heater pair from Touchscreen); dispatched on CMD byte alone | Yes (unified handler)   |
 | [`0x1D`](#0x1d--chlorinator-setpoint-️)                         | Chlorinator Setpoint                | `0x0090` RolaChem, `0x0084` Viron, `0x0081` VX 11S v3 → Broadcast         | Byte 10: `0x00`=chlorine output level (VX 11S v3 only), `0x01`=pH, `0x02`=ORP; dispatched on CMD byte alone | Yes (unified handler)   |
+| [`0x1E`](#0x1e--chlorinator-setpoint-request-)                 | Chlorinator Setpoint Request        | `0x0050` Touchscreen, `0xAC1D` → Broadcast                              | Byte 10: `0x01`=pH, `0x02`=ORP; same payload as `0x1D`, which carries the confirmed value; dispatched on CMD byte alone | Yes (log-only; sent for HA setpoint changes) |
 | [`0x1F`](#0x1f--chlorinator-reading-)                          | Chlorinator Reading                 | `0x0090` RolaChem, `0x0084` Viron → Broadcast                          | Byte 10: `0x01`=pH, `0x02`=ORP; same payload from both sources; dispatched on CMD byte alone | Yes (unified handler)   |
 | [`0x25`](#0x25--valve-sync-)                                   | Valve Sync                          | `0x0050` → `0x006F` Internal Channels                                  | Unicast; valve counterpart of `0x0D`; dispatched on CMD byte alone                          | Yes (log-only)          |
 | [`0x26`](#0x26--configuration-️)                               | Configuration                       | `0x0050` → Broadcast                                                   |                                                                                             | Yes                     |
@@ -1530,6 +1532,7 @@ pH and ORP setpoints, slots `0x01` and `0x02`.
 **Notes:**
 
 - Sent in the ~60 s cycle, and also at once when a setpoint is changed at the RolaChem's screen: one frame for the changed slot only, outside the cycle and with no [0x13](#0x13--chlorinator-change-notice-️). pH 7.4 → 7.5 → 7.4 and ORP 670 → 675 → 670 mV each appeared within seconds of the edit (see `test/samples/rolachem_controls.txt`).
+- A change requested over the bus with [0x1E](#0x1e--chlorinator-setpoint-request-) is not answered at once: the new value first appears in the next regular cycle.
 
 ---
 
@@ -1561,6 +1564,53 @@ Chlorine output level, slot `0x00`.
 - During a Pool→Spa transition the device continued broadcasting the displayed level value (e.g. `03`) unchanged — it seems to broadcast the configured level, not the effective output?
 - The chlorine output level value is user-set via the physical buttons. Unsure if it is bus-controllable.
 - The device has physical Pool mode, Spa mode, and Safety Backwash buttons with indicator LEDs. Whether pressing these buttons generates bus traffic is unconfirmed.
+
+---
+
+### 0x1E — Chlorinator Setpoint Request ✅
+
+Asks the chlorinator to change its pH or ORP setpoint. Broadcast by the Touchscreen (`0x0050`) when a chlorinator setpoint is changed on its screen, and accepted from `0xAC1D` as well. The payload has the same shape as [0x1D Setpoint](#0x1d--chlorinator-setpoint-️), which is the chlorinator's confirmation of the value it now holds.
+
+**Pattern:** `02 00 50 FF FF 80 00 1E 0F FD` (Touchscreen), `02 AC 1D FF FF 80 00 1E 0F 76` (our firmware)
+
+**Slot variants:**
+
+| Slot | Meaning | Value units |
+|------|---------|-------------|
+| `0x01` | pH setpoint  | pH × 10, little-endian (e.g. `4A 00` = 74 → 7.4) |
+| `0x02` | ORP setpoint | mV, little-endian (e.g. `9E 02` = 0x029E = 670 mV) |
+
+**Examples:**
+
+```
+02 00 50 FF FF 80 00 1E 0F FD 01 4A 00 4B 03   Set pH  setpoint = 7.4
+02 00 50 FF FF 80 00 1E 0F FD 02 A8 02 AC 03   Set ORP setpoint = 680 mV
+02 AC 1D FF FF 80 00 1E 0F 76 01 4A 00 4B 03   Set pH  setpoint = 7.4 (from 0xAC1D)
+                              ^^ Slot (0x01 = pH, 0x02 = ORP)
+                                 ^^ ^^ Value (little-endian)
+                                       ^^ Data checksum
+```
+
+**Data Fields:**
+
+- Byte 10: Slot (`0x01` = pH, `0x02` = ORP)
+- Bytes 11-12: Value (little-endian; pH × 10 or mV depending on slot)
+- Byte 13: Data checksum (sum of bytes 10–12)
+
+**Notes:**
+
+- **One frame per tap.** The Touchscreen sends a request for every up/down press, not once when the change is finished: ORP 670 → 675 → 680 → 675 → 670 mV went out as four frames, two of them under a second apart.
+- **Confirmed through the next `0x1D` cycle.** On the RolaChem (`0x0090`) a requested pH of 7.4 (from 7.5) appeared in the next regular `0x1D` about 45 s later, and a request back to 7.5 appeared 25 s after it was sent. There is no immediate `0x1D`, unlike a change made at the RolaChem's own screen. A request is not a confirmed setpoint, so the decoder only logs it (see `test/samples/chlorinator_setpoint_request.txt`).
+- **Accepted from `0xAC1D`.** The same frame sent from our address set the RolaChem's pH setpoint to 7.4.
+- **Range:**
+
+  | | Touchscreen | Pool Controller (Home Assistant) | Typical pool target |
+  |---|---|---|---|
+  | pH  | 4.0–10.0, step 0.1 | 7.0–8.0, step 0.1 | 7.4–7.6 |
+  | ORP | 200–900 mV, step 5 | 600–800 mV, step 5 | 650–750 mV |
+
+  The Touchscreen's limits are what it allows on its chlorinator setup screen. Our firmware keeps to a narrower band when sending `0x1E` from Home Assistant, so a mistyped or automated value can't set an extreme target remotely. A low pH setpoint means a lot of acid dosing. Below about 650 mV ORP, sanitising is generally too weak. What the chlorinator itself accepts outside the Touchscreen's limits has not been tested.
+- Whether the Viron (`0x0084`) also reports the change through register frames has not been captured here.
 
 ---
 

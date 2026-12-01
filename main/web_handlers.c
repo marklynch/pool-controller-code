@@ -1209,12 +1209,12 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     // Chlorinator
     cJSON *chlorinator = cJSON_CreateObject();
     if (state.ph_setpoint_valid) {
-        cJSON_AddNumberToObject(chlorinator, "ph_setpoint", state.ph_setpoint / 10.0);
+        cJSON_AddNumberToObject(chlorinator, "ph_setpoint", state.ph_setpoint / (double)CHLOR_PH_SCALE);
     } else {
         cJSON_AddNullToObject(chlorinator, "ph_setpoint");
     }
     if (state.ph_valid) {
-        cJSON_AddNumberToObject(chlorinator, "ph_reading", state.ph_reading / 10.0);
+        cJSON_AddNumberToObject(chlorinator, "ph_reading", state.ph_reading / (double)CHLOR_PH_SCALE);
     } else {
         cJSON_AddNullToObject(chlorinator, "ph_reading");
     }
@@ -1239,7 +1239,7 @@ static esp_err_t status_get_handler(httpd_req_t *req)
         if (!state.chlor_stats_valid[i]) {
             cJSON_AddNullToObject(chlorinator, key);
         } else if (chlor_stat_is_ph((chlor_stat_t)i)) {
-            cJSON_AddNumberToObject(chlorinator, key, state.chlor_stats[i] / 10.0);
+            cJSON_AddNumberToObject(chlorinator, key, state.chlor_stats[i] / (double)CHLOR_PH_SCALE);
         } else {
             cJSON_AddNumberToObject(chlorinator, key, state.chlor_stats[i]);
         }

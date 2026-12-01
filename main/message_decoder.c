@@ -7,6 +7,7 @@
 #include "filter_pump_type.h"
 #include "pump_telemetry.h"
 #include "esp_log.h"
+#include "freertos/task.h"
 #include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
@@ -272,6 +273,7 @@ static const cmd_name_entry_t CMD_NAME_TABLE[] = {
     {0x18, "Pump Speed Command"},
     {0x19, "Temp Set Cmd"},
     {0x1D, "Chlorinator Setpoint"},
+    {0x1E, "Chlorinator Setpoint Req"},
     {0x1F, "Chlorinator Reading"},
     {0x25, "Valve Sync"},
     {0x26, "Configuration"},
@@ -717,6 +719,15 @@ static inline bool temp_is_not_connected(uint8_t t) {
 // helpers, but handle_temp_reading() (below) needs to call it.
 static int find_or_insert_seen_device_locked(pool_state_t *st, uint8_t hi, uint8_t lo);
 
+// The decoder runs only on the bus task, which is the only task that writes
+// pool_state. It takes the mutex to write, so other tasks never see a
+// half-written update, but reads its own state (including for publishing)
+// without the lock or a copy: nothing else can change it underneath. Every
+// other task must take the mutex to read. state_lock() asserts that it is
+// always called from the same task, so a write added from another task fails
+// loudly instead of racing these unlocked reads.
+static TaskHandle_t s_writer_task;
+
 /**
  * Take the pool state mutex.
  *
@@ -727,6 +738,12 @@ static int find_or_insert_seen_device_locked(pool_state_t *st, uint8_t hi, uint8
  */
 static bool state_lock(message_decoder_context_t *ctx, const char *what)
 {
+    TaskHandle_t self = xTaskGetCurrentTaskHandle();
+    if (!s_writer_task) {
+        s_writer_task = self;
+    }
+    configASSERT(self == s_writer_task);
+
     if (ctx->state_mutex && xSemaphoreTake(ctx->state_mutex, pdMS_TO_TICKS(MUTEX_TIMEOUT_MS)) == pdTRUE) {
         return true;
     }
@@ -739,16 +756,11 @@ static bool state_lock(message_decoder_context_t *ctx, const char *what)
  *
  * @param ctx Message decoder context
  * @param touched Stamp last_update_ms before releasing
- * @param snapshot_out If non-NULL, receives a copy of the state (taken after
- *                     the stamp) for publishing once the mutex is released
  */
-static void state_unlock(message_decoder_context_t *ctx, bool touched, pool_state_t *snapshot_out)
+static void state_unlock(message_decoder_context_t *ctx, bool touched)
 {
     if (touched) {
         ctx->pool_state->last_update_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
-    }
-    if (snapshot_out) {
-        *snapshot_out = *ctx->pool_state;
     }
     xSemaphoreGive(ctx->state_mutex);
 }
@@ -761,16 +773,12 @@ static void state_unlock(message_decoder_context_t *ctx, bool touched, pool_stat
 
 /**
  * Clear pH/ORP readings that have gone stale, and publish the change.
- *
- * noinline keeps its pool_state_t snapshot out of decode_message()'s frame,
- * where it would sit on the stack alongside the handlers' own snapshots.
  */
-static __attribute__((noinline)) void expire_chlor_readings(message_decoder_context_t *ctx)
+static void expire_chlor_readings(message_decoder_context_t *ctx)
 {
     pool_state_t *state = ctx->pool_state;
     uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
     bool cleared = false;
-    pool_state_t snapshot;
     if (!state_lock(ctx, "chlorinator reading expiry")) return;
     if (state->ph_valid && now_ms - state->ph_reading_ms >= CHLOR_READING_STALE_MS) {
         state->ph_valid = false;
@@ -780,13 +788,13 @@ static __attribute__((noinline)) void expire_chlor_readings(message_decoder_cont
         state->orp_valid = false;
         cleared = true;
     }
-    state_unlock(ctx, cleared, cleared ? &snapshot : NULL);
+    state_unlock(ctx, cleared);
     if (!cleared) return;
 
     ESP_LOGI(TAG, "Chlorinator readings stale (none for %d s) - cleared",
              CHLOR_READING_STALE_MS / 1000);
     if (ctx->enable_mqtt) {
-        mqtt_publish_chlorinator(&snapshot);
+        mqtt_publish_chlorinator(ctx->pool_state);
     }
 }
 
@@ -800,16 +808,12 @@ static __attribute__((noinline)) void expire_chlor_readings(message_decoder_cont
 
 /**
  * Zero pump speed/power readings that have gone stale, and publish the change.
- *
- * noinline keeps its pool_state_t snapshot out of decode_message()'s frame,
- * where it would sit on the stack alongside the handlers' own snapshots.
  */
-static __attribute__((noinline)) void expire_pump_readings(message_decoder_context_t *ctx)
+static void expire_pump_readings(message_decoder_context_t *ctx)
 {
     pool_state_t *state = ctx->pool_state;
     uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
     bool cleared = false;
-    pool_state_t snapshot;
     if (!state_lock(ctx, "pump reading expiry")) return;
     if (state->pump_telemetry_seen &&
         (state->pump_speed != 0 || state->pump_power_watts != 0) &&
@@ -818,13 +822,13 @@ static __attribute__((noinline)) void expire_pump_readings(message_decoder_conte
         state->pump_power_watts = 0;
         cleared = true;
     }
-    state_unlock(ctx, cleared, cleared ? &snapshot : NULL);
+    state_unlock(ctx, cleared);
     if (!cleared) return;
 
     ESP_LOGI(TAG, "Pump readings stale (none for %d s) - zeroed",
              PUMP_READING_STALE_MS / 1000);
     if (ctx->enable_mqtt) {
-        mqtt_publish_pump(&snapshot);
+        mqtt_publish_pump(ctx->pool_state);
     }
 }
 
@@ -871,7 +875,6 @@ static bool handle_temp_reading(
     int sensor_count = (payload_len >= 2) ? 2 : 1;
     bool connected[2] = {false, false};
 
-    pool_state_t snapshot;
     if (!state_lock(ctx, "temp reading")) return true;
 
     int dev_idx = find_or_insert_seen_device_locked(ctx->pool_state, data[1], data[2]);
@@ -907,7 +910,7 @@ static bool handle_temp_reading(
 
     bool publish = is_canonical && dev;
     bool publish_temp2 = publish && !dev->single_sensor_source && sensor_count == 2;
-    state_unlock(ctx, is_canonical, is_canonical ? &snapshot : NULL);
+    state_unlock(ctx, is_canonical);
 
     char t_buf[2][24];
     for (int i = 0; i < sensor_count; i++) {
@@ -922,9 +925,9 @@ static bool handle_temp_reading(
     }
 
     if (ctx->enable_mqtt && publish) {
-        mqtt_publish_temperature_reading(&snapshot, dev_idx, 1);
+        mqtt_publish_temperature_reading(ctx->pool_state, dev_idx, 1);
         if (publish_temp2) {
-            mqtt_publish_temperature_reading(&snapshot, dev_idx, 2);
+            mqtt_publish_temperature_reading(ctx->pool_state, dev_idx, 2);
         }
     }
 
@@ -962,7 +965,6 @@ static bool handle_temp_setpoint(
     ESP_LOGI(TAG, "%s Heater %d %s setpoint - %d°C", addr_info,
              heater_idx + 1, is_pool ? "Pool" : "Spa", temp_c);
 
-    pool_state_t state_snapshot;
     if (!state_lock(ctx, "temp setpoint")) return true;
     pool_heater_t *heater = &ctx->pool_state->heaters[heater_idx];
     if (is_pool) {
@@ -974,10 +976,10 @@ static bool handle_temp_setpoint(
         heater->spa_setpoint_f  = temp_c * 9 / 5 + 32;
         heater->spa_setpoint_valid = true;
     }
-    state_unlock(ctx, true, &state_snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_heater_setpoints(&state_snapshot, heater_idx);
+        mqtt_publish_heater_setpoints(ctx->pool_state, heater_idx);
     }
 
     return true;
@@ -1102,16 +1104,15 @@ static bool handle_separate_pool_spa_modes(
         record_undocumented(data, len);
     }
 
-    pool_state_t snapshot;
     if (state_lock(ctx, "separate pool/spa modes")) {
         bool changed = !ctx->pool_state->separate_pool_spa_modes_valid ||
                        ctx->pool_state->separate_pool_spa_modes != (value != 0);
         ctx->pool_state->separate_pool_spa_modes       = (value != 0);
         ctx->pool_state->separate_pool_spa_modes_valid = true;
-        state_unlock(ctx, true, &snapshot);
+        state_unlock(ctx, true);
 
         if (changed && ctx->enable_mqtt) {
-            mqtt_publish_mode_config(&snapshot);
+            mqtt_publish_mode_config(ctx->pool_state);
         }
     }
 
@@ -1143,14 +1144,13 @@ static bool handle_mode_register(
         return true;
     }
 
-    pool_state_t snapshot;
     if (!state_lock(ctx, "mode register")) return true;
     ctx->pool_state->mode = mode;
     ctx->pool_state->mode_valid = true;
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_mode(&snapshot);
+        mqtt_publish_mode(ctx->pool_state);
     }
 
     return true;
@@ -1179,14 +1179,13 @@ static bool handle_heater2_state(
         record_undocumented(data, len);
     }
 
-    pool_state_t snapshot;
     if (!state_lock(ctx, "heater 2 state")) return true;
     ctx->pool_state->heaters[1].on = (state != 0);
     ctx->pool_state->heaters[1].valid = true;
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_heater(&snapshot, 1);
+        mqtt_publish_heater(ctx->pool_state, 1);
     }
 
     return true;
@@ -1215,16 +1214,15 @@ static bool handle_heater2_configured(
 
     ESP_LOGI(TAG, "%s Heater 2 configured - %s", addr_info, configured ? "Yes" : "No");
 
-    pool_state_t snapshot;
     if (state_lock(ctx, "heater 2 configured")) {
         bool changed = !ctx->pool_state->heater2_configured_valid ||
                        ctx->pool_state->heater2_configured != (configured != 0);
         ctx->pool_state->heater2_configured       = (configured != 0);
         ctx->pool_state->heater2_configured_valid = true;
-        state_unlock(ctx, true, &snapshot);
+        state_unlock(ctx, true);
 
         if (changed && ctx->enable_mqtt) {
-            mqtt_publish_heater_config(&snapshot, 1);
+            mqtt_publish_heater_config(ctx->pool_state, 1);
         }
     }
 
@@ -1257,16 +1255,15 @@ static bool handle_heater1_type(
 
     ESP_LOGI(TAG, "%s Heater 1 type - %s (%d)", addr_info, name, type);
 
-    pool_state_t snapshot;
     if (state_lock(ctx, "heater 1 type")) {
         bool changed = !ctx->pool_state->heater1_type_valid ||
                        ctx->pool_state->heater1_type != type;
         ctx->pool_state->heater1_type       = type;
         ctx->pool_state->heater1_type_valid = true;
-        state_unlock(ctx, true, &snapshot);
+        state_unlock(ctx, true);
 
         if (changed && ctx->enable_mqtt) {
-            mqtt_publish_heater_config(&snapshot, 0);
+            mqtt_publish_heater_config(ctx->pool_state, 0);
         }
     }
 
@@ -1349,10 +1346,10 @@ static bool handle_chlor_statistic(
         value = UINT16_LE(payload, 2);
         switch (payload[0]) {
         case REG_ID_CHLOR_LOWEST_PH:
-            ESP_LOGI(TAG, "%s Chlorinator lowest pH measured - %.1f", addr_info, value / 10.0);
+            ESP_LOGI(TAG, "%s Chlorinator lowest pH measured - %.1f", addr_info, value / (double)CHLOR_PH_SCALE);
             break;
         case REG_ID_CHLOR_HIGHEST_PH:
-            ESP_LOGI(TAG, "%s Chlorinator highest pH measured - %.1f", addr_info, value / 10.0);
+            ESP_LOGI(TAG, "%s Chlorinator highest pH measured - %.1f", addr_info, value / (double)CHLOR_PH_SCALE);
             break;
         case REG_ID_CHLOR_LOWEST_ORP:
             ESP_LOGI(TAG, "%s Chlorinator lowest ORP measured - %" PRIu32 " mV", addr_info, value);
@@ -1365,14 +1362,13 @@ static bool handle_chlor_statistic(
     }
 
     chlor_stat_t stat = (chlor_stat_t)(payload[0] - REG_ID_CHLOR_CELL_RUNNING_TIME);
-    pool_state_t snapshot;
     if (!state_lock(ctx, "chlorinator statistic")) return true;
     ctx->pool_state->chlor_stats[stat] = value;
     ctx->pool_state->chlor_stats_valid[stat] = true;
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_chlorinator(&snapshot);
+        mqtt_publish_chlorinator(ctx->pool_state);
     }
 
     return true;
@@ -1449,22 +1445,21 @@ static bool handle_multicolor_light_type(
     }
 
     bool type_changed = false;
-    pool_state_t state_snapshot;
 
     if (state_lock(ctx, "multicolor light type")) {
         type_changed = !ctx->pool_state->multicolor_light_type_valid ||
                        ctx->pool_state->multicolor_light_type != type;
         ctx->pool_state->multicolor_light_type = type;
         ctx->pool_state->multicolor_light_type_valid = true;
-        state_unlock(ctx, true, &state_snapshot);
+        state_unlock(ctx, true);
     }
 
     // The type selects the color effect list on the HA light entities, so
     // re-publish configured zones when it changes (refreshes their discovery)
     if (type_changed && ctx->enable_mqtt) {
         for (int i = 0; i < MAX_LIGHT_ZONES; i++) {
-            if (state_snapshot.lighting[i].configured) {
-                mqtt_publish_light(&state_snapshot, state_snapshot.lighting[i].zone);
+            if (ctx->pool_state->lighting[i].configured) {
+                mqtt_publish_light(ctx->pool_state, ctx->pool_state->lighting[i].zone);
             }
         }
     }
@@ -1492,7 +1487,7 @@ static bool handle_channel_count(
 
     if (state_lock(ctx, "channel count")) {
         ctx->pool_state->num_channels = count;
-        state_unlock(ctx, true, NULL);
+        state_unlock(ctx, true);
     }
 
     return true;
@@ -1592,7 +1587,6 @@ static bool handle_gas_heater_status(
     // Update state and publish. A Genus (smart-control) heater on the bus can
     // only be Heater 1: a second heater is always Connect Inbuilt, switched
     // through a controller channel rather than a device of its own.
-    pool_state_t snapshot;
     if (!state_lock(ctx, "gas heater status")) return true;
     pool_heater_t* const heater_state = &(ctx->pool_state->heaters[0]);
     heater_state->valid = true;
@@ -1607,11 +1601,11 @@ static bool handle_gas_heater_status(
     heater_state->cooling_available = cooling_available;
     heater_state->status = heater_status;
 
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_heater(&snapshot, 0);
-        mqtt_publish_gas_heater(&snapshot, 0);
+        mqtt_publish_heater(ctx->pool_state, 0);
+        mqtt_publish_gas_heater(ctx->pool_state, 0);
     }
 
     return true;
@@ -1669,14 +1663,13 @@ static bool handle_genus_heater_status(
     // it (the Gateway drives it via register 0xE6, Heater 1 On/Off), as any
     // Genus (smart-control) heater on the bus must be: a second heater is
     // always Connect Inbuilt.
-    pool_state_t snapshot;
     if (!state_lock(ctx, "Genus heater status")) return true;
     ctx->pool_state->heaters[0].on = heater_on;
     ctx->pool_state->heaters[0].valid = true;
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_heater(&snapshot, 0);
+        mqtt_publish_heater(ctx->pool_state, 0);
     }
 
     return true;
@@ -1726,13 +1719,12 @@ static bool handle_heater_temp_setting(
     ESP_LOGI(TAG, "%s %s setpoints - Spa=%d°C, Pool=%d°C",
              addr_info, heater_name, spa_setpoint, pool_setpoint);
 
-    pool_state_t snapshot;
     if (!state_lock(ctx, "heater device setpoints")) return true;
 
     bool heater2_known;
     bool heater2_present = heater_configured(ctx->pool_state, 1, &heater2_known);
     if (!heater2_known || heater2_present) {
-        state_unlock(ctx, false, NULL);
+        state_unlock(ctx, false);
         ESP_LOGD(TAG, "%s setpoints not applied - %s", heater_name,
                  heater2_known ? "Heater 2 configured, heater slot unknown"
                                : "heater configuration not yet known");
@@ -1754,13 +1746,13 @@ static bool handle_heater_temp_setting(
         updated = true;
     }
     if (!updated) {
-        state_unlock(ctx, false, NULL);
+        state_unlock(ctx, false);
         return true;
     }
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_heater_setpoints(&snapshot, 0);
+        mqtt_publish_heater_setpoints(ctx->pool_state, 0);
     }
 
     return true;
@@ -1810,7 +1802,6 @@ static bool handle_heater(
     }
 
     // Update state and publish
-    pool_state_t snapshot;
     if (!state_lock(ctx, "heater state")) return true;
     bool heater_is_ours = ctx->pool_state->heater1_type_valid &&
                           ctx->pool_state->heater1_type == HEATER1_TYPE_CONNECT_INBUILT;
@@ -1830,15 +1821,15 @@ static bool handle_heater(
             solar_channels[solar_count++] = (uint8_t)(i + 1);
         }
     }
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
         if (heater_is_ours) {
-            mqtt_publish_heater(&snapshot, 0);
+            mqtt_publish_heater(ctx->pool_state, 0);
         }
-        mqtt_publish_service_mode(&snapshot);
+        mqtt_publish_service_mode(ctx->pool_state);
         for (int i = 0; i < solar_count; i++) {
-            mqtt_publish_channel(&snapshot, solar_channels[i]);
+            mqtt_publish_channel(ctx->pool_state, solar_channels[i]);
         }
     }
 
@@ -1870,7 +1861,6 @@ static bool handle_temp_setting(
              addr_info, spa_set_temp_c, spa_set_temp_f, pool_set_temp_c, pool_set_temp_f);
 
     // Update state and publish
-    pool_state_t snapshot;
     if (!state_lock(ctx, "temp setting")) return true;
     pool_heater_t *heater1 = &ctx->pool_state->heaters[0];
     heater1->spa_setpoint    = spa_set_temp_c;
@@ -1879,10 +1869,10 @@ static bool handle_temp_setting(
     heater1->pool_setpoint_f = pool_set_temp_f;
     heater1->pool_setpoint_valid = true;
     heater1->spa_setpoint_valid  = true;
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_heater_setpoints(&snapshot, 0);
+        mqtt_publish_heater_setpoints(ctx->pool_state, 0);
     }
 
     return true;
@@ -1910,14 +1900,13 @@ static bool handle_mode(
     }
 
     // Update state and publish
-    pool_state_t snapshot;
     if (!state_lock(ctx, "mode")) return true;
     ctx->pool_state->mode = mode;
     ctx->pool_state->mode_valid = true;
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_mode(&snapshot);
+        mqtt_publish_mode(ctx->pool_state);
     }
 
     return true;
@@ -1970,7 +1959,7 @@ static bool handle_config(
     // Update state only (no MQTT publishing)
     if (state_lock(ctx, "config")) {
         ctx->pool_state->temp_scale_fahrenheit = (config_byte & 0x10) != 0;
-        state_unlock(ctx, true, NULL);
+        state_unlock(ctx, true);
     }
 
     // Flag anomalous config bytes for protocol research (e.g. a service-mode
@@ -2020,7 +2009,7 @@ static bool handle_controller_time(
         ctx->pool_state->controller_hours = hours;
         ctx->pool_state->controller_day_of_week = day_of_week;
         ctx->pool_state->controller_time_valid = true;
-        state_unlock(ctx, true, NULL);
+        state_unlock(ctx, true);
     }
 
     return true;
@@ -2085,7 +2074,7 @@ static bool handle_firmware_version(
         ctx->pool_state->seen_devices[dev_idx].fw_version_minor = minor;
     }
 
-    state_unlock(ctx, true, NULL);
+    state_unlock(ctx, true);
 
     return true;
 }
@@ -2239,7 +2228,6 @@ static bool handle_valve_state(
 
     bool changed = false;
     bool new_valve_configured = false;
-    pool_state_t state_snapshot;
     if (state_lock(ctx, "valve state")) {
         ctx->pool_state->num_valve_slots = slot_count;
         for (int i = 0; i < slot_count; i++) {
@@ -2257,7 +2245,7 @@ static bool handle_valve_state(
                 changed = true;
             }
         }
-        state_unlock(ctx, changed, &state_snapshot);
+        state_unlock(ctx, changed);
     }
 
     // Wake the register requester to fetch the label for any newly seen valve
@@ -2267,7 +2255,7 @@ static bool handle_valve_state(
 
     if (changed && ctx->enable_mqtt) {
         for (int i = 0; i < slot_count; i++) {
-            mqtt_publish_valve(&state_snapshot, i + 1);
+            mqtt_publish_valve(ctx->pool_state, i + 1);
         }
     }
 
@@ -2293,7 +2281,7 @@ static bool handle_serial_number(
     if (state_lock(ctx, "serial number")) {
         ctx->pool_state->serial_number = serial;
         ctx->pool_state->serial_number_valid = true;
-        state_unlock(ctx, true, NULL);
+        state_unlock(ctx, true);
     }
 
     return true;
@@ -2408,7 +2396,7 @@ static bool handle_gateway_ip(
         gw->initialized = initialized;
         gw->linked = linked;
         gw->valid = true;
-        state_unlock(ctx, true, NULL);
+        state_unlock(ctx, true);
     }
 
     return true;
@@ -2443,7 +2431,7 @@ static bool handle_gateway_comms(
     if (state_lock(ctx, "gateway comms status")) {
         ctx->pool_state->gateway_comms_status = comms_status;
         ctx->pool_state->gateway_comms_status_valid = true;
-        state_unlock(ctx, true, NULL);
+        state_unlock(ctx, true);
     }
 
     return true;
@@ -2595,7 +2583,7 @@ static bool handle_channel_toggle_cmd(
         if (channel_idx < MAX_CHANNELS && ctx->pool_state->channels[channel_idx].configured) {
             strncpy(channel_name, ctx->pool_state->channels[channel_idx].name, sizeof(channel_name) - 1);
         }
-        state_unlock(ctx, false, NULL);
+        state_unlock(ctx, false);
     }
 
     if (channel_name[0] != '\0') {
@@ -2635,7 +2623,7 @@ static bool handle_valve_button(
         if (valve_idx < MAX_VALVE_SLOTS && ctx->pool_state->valves[valve_idx].configured) {
             strncpy(valve_name, ctx->pool_state->valves[valve_idx].name, sizeof(valve_name) - 1);
         }
-        state_unlock(ctx, false, NULL);
+        state_unlock(ctx, false);
     }
 
     if (valve_name[0] != '\0') {
@@ -2836,24 +2824,23 @@ static bool handle_favourite_control_cmd(
         record_undocumented(data, len);
     }
 
-    pool_state_t state_snapshot;
     bool should_publish = false;
 
     if (state_lock(ctx, "favourite control command")) {
         ctx->pool_state->active_favourite = favourite_value;
         ctx->pool_state->active_favourite_valid = true;
         should_publish = true;
-        state_unlock(ctx, false, &state_snapshot);
+        state_unlock(ctx, false);
     }
 
     char fallback[24];
     ESP_LOGI(TAG, "%s Favourite control command - %s (0x%02X)", addr_info,
-             favourite_log_name(should_publish ? &state_snapshot : NULL, favourite_value,
+             favourite_log_name(ctx->pool_state, favourite_value,
                                 fallback, sizeof(fallback)),
              favourite_value);
 
     if (should_publish) {
-        mqtt_publish_favourite(&state_snapshot);
+        mqtt_publish_favourite(ctx->pool_state);
     }
     return true;
 }
@@ -2891,14 +2878,13 @@ static bool handle_chlor_output_level(
         record_undocumented(data, len);
     }
 
-    pool_state_t snapshot;
     if (!state_lock(ctx, "chlorine output level")) return true;
     ctx->pool_state->chlor_output_level = level;
     ctx->pool_state->chlor_output_level_valid = true;
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_chlorinator(&snapshot);
+        mqtt_publish_chlorinator(ctx->pool_state);
     }
 
     return true;
@@ -2918,17 +2904,16 @@ static bool handle_chlor_ph_setpoint(
     if (payload_len < 3) return false;
 
     uint16_t value = UINT16_LE(payload, 1);
-    ESP_LOGI(TAG, "%s Chlorinator pH setpoint - %.1f", addr_info, value / 10.0);
+    ESP_LOGI(TAG, "%s Chlorinator pH setpoint - %.1f", addr_info, value / (double)CHLOR_PH_SCALE);
 
     // Update state and publish
-    pool_state_t snapshot;
     if (!state_lock(ctx, "pH setpoint")) return true;
     ctx->pool_state->ph_setpoint = value;
     ctx->pool_state->ph_setpoint_valid = true;
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_chlorinator(&snapshot);
+        mqtt_publish_chlorinator(ctx->pool_state);
     }
 
     return true;
@@ -2951,17 +2936,46 @@ static bool handle_chlor_orp_setpoint(
     ESP_LOGI(TAG, "%s Chlorinator ORP setpoint - %d mV", addr_info, value);
 
     // Update state and publish
-    pool_state_t snapshot;
     if (!state_lock(ctx, "ORP setpoint")) return true;
     ctx->pool_state->orp_setpoint = value;
     ctx->pool_state->orp_setpoint_valid = true;
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_chlorinator(&snapshot);
+        mqtt_publish_chlorinator(ctx->pool_state);
     }
 
     return true;
+}
+
+/**
+ * Handler: Chlorinator setpoint request (CMD 0x1E) — log-only.
+ * Dispatched on the CMD byte alone (source-agnostic).
+ *
+ * Asks the chlorinator to change its pH or ORP setpoint; same
+ * `{slot, value_lo, value_hi}` payload as CMD 0x1D. Sent by the Touchscreen
+ * on every up/down tap, and accepted from 0xAC1D too. The chlorinator reports
+ * the new value in its next CMD 0x1D, which is what updates the state: a
+ * request is not a confirmed setpoint.
+ */
+static bool handle_chlor_setpoint_request(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    if (payload_len < 3) return false;
+
+    uint16_t value = UINT16_LE(payload, 1);
+    if (payload[0] == CHLOR_SLOT_PH) {
+        ESP_LOGI(TAG, "%s Chlorinator pH setpoint request - %.1f", addr_info, value / (double)CHLOR_PH_SCALE);
+        return true;
+    }
+    if (payload[0] == CHLOR_SLOT_ORP) {
+        ESP_LOGI(TAG, "%s Chlorinator ORP setpoint request - %d mV", addr_info, value);
+        return true;
+    }
+    return false;
 }
 
 /**
@@ -2978,18 +2992,17 @@ static bool handle_chlor_ph_reading(
     if (payload_len < 3) return false;
 
     uint16_t value = UINT16_LE(payload, 1);
-    ESP_LOGI(TAG, "%s Chlorinator pH reading - %.1f", addr_info, value / 10.0);
+    ESP_LOGI(TAG, "%s Chlorinator pH reading - %.1f", addr_info, value / (double)CHLOR_PH_SCALE);
 
     // Update state and publish
-    pool_state_t snapshot;
     if (!state_lock(ctx, "pH reading")) return true;
     ctx->pool_state->ph_reading = value;
     ctx->pool_state->ph_valid = true;
     ctx->pool_state->ph_reading_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_chlorinator(&snapshot);
+        mqtt_publish_chlorinator(ctx->pool_state);
     }
 
     return true;
@@ -3012,15 +3025,14 @@ static bool handle_chlor_orp_reading(
     ESP_LOGI(TAG, "%s Chlorinator ORP reading - %d mV", addr_info, value);
 
     // Update state and publish
-    pool_state_t snapshot;
     if (!state_lock(ctx, "ORP reading")) return true;
     ctx->pool_state->orp_reading = value;
     ctx->pool_state->orp_valid = true;
     ctx->pool_state->orp_reading_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_chlorinator(&snapshot);
+        mqtt_publish_chlorinator(ctx->pool_state);
     }
 
     return true;
@@ -3051,7 +3063,7 @@ static bool handle_chlor_status(
     if (state_lock(ctx, "chlorinator mode")) {
         ctx->pool_state->chlor_mode = mode;
         ctx->pool_state->chlor_mode_valid = true;
-        state_unlock(ctx, true, NULL);
+        state_unlock(ctx, true);
     }
 
     return true;
@@ -3151,7 +3163,6 @@ static bool handle_light_config(
 
     ESP_LOGI(TAG, "%s Lighting zone %d - %s", addr_info, zone_idx + 1, light_on ? "On" : "Off");
 
-    pool_state_t state_snapshot;
     bool newly_configured = false;
 
     if (!state_lock(ctx, "light config")) return true;
@@ -3159,14 +3170,14 @@ static bool handle_light_config(
     ctx->pool_state->lighting[zone_idx].zone       = zone_idx + 1;
     ctx->pool_state->lighting[zone_idx].configured = true;
     ctx->pool_state->lighting[zone_idx].active     = (light_on != 0);
-    state_unlock(ctx, true, &state_snapshot);
+    state_unlock(ctx, true);
 
     if (newly_configured) {
         register_requester_notify();
     }
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_light(&state_snapshot, zone_idx + 1);
+        mqtt_publish_light(ctx->pool_state, zone_idx + 1);
     }
 
     return true;
@@ -3401,7 +3412,6 @@ static bool handle_solar_status_broadcast(
         record_undocumented(data, len);
     }
 
-    pool_state_t state_snapshot;
     uint8_t channels_to_publish[MAX_CHANNELS] = {0};
     int num_to_publish = 0;
 
@@ -3418,13 +3428,12 @@ static bool handle_solar_status_broadcast(
                 channels_to_publish[num_to_publish++] = (uint8_t)(i + 1);
             }
         }
-        // Only take the (large) snapshot when there is something to publish
-        state_unlock(ctx, true, num_to_publish > 0 ? &state_snapshot : NULL);
+        state_unlock(ctx, true);
     }
 
     if (num_to_publish > 0 && ctx->enable_mqtt) {
         for (int i = 0; i < num_to_publish; i++) {
-            mqtt_publish_channel(&state_snapshot, channels_to_publish[i]);
+            mqtt_publish_channel(ctx->pool_state, channels_to_publish[i]);
         }
     }
 
@@ -3513,7 +3522,7 @@ static bool handle_timer(
             ctx->pool_state->timers[idx].stop_minute  = stop_minute;
             ctx->pool_state->timers[idx].days         = days;
             ctx->pool_state->timers[idx].valid        = true;
-            state_unlock(ctx, true, NULL);
+            state_unlock(ctx, true);
         }
     }
 
@@ -3549,7 +3558,7 @@ static bool handle_channel_type(
             ctx->pool_state->channels[ch_num - 1].type = ch_type;
             ctx->pool_state->channels[ch_num - 1].configured = true;
             apply_solar_status(ctx->pool_state, &ctx->pool_state->channels[ch_num - 1]);
-            state_unlock(ctx, true, NULL);
+            state_unlock(ctx, true);
         }
     }
 
@@ -3590,7 +3599,7 @@ static bool handle_channel_name(
                 strncpy(ctx->pool_state->channels[ch_num - 1].name, name, sizeof(ctx->pool_state->channels[ch_num - 1].name) - 1);
                 ctx->pool_state->channels[ch_num - 1].id = ch_num;
             }
-            state_unlock(ctx, ch_num <= MAX_CHANNELS, NULL);
+            state_unlock(ctx, ch_num <= MAX_CHANNELS);
         }
     }
 
@@ -3625,7 +3634,6 @@ static bool handle_channel_state(
 
     if (ch_num > MAX_CHANNELS) return true;
 
-    pool_state_t state_snapshot;
     bool changed = false;
     if (state_lock(ctx, "channel state")) {
         channel_state_t *ch = &ctx->pool_state->channels[ch_num - 1];
@@ -3640,11 +3648,11 @@ static bool handle_channel_state(
             changed = !ch->configured || ch->state != prev_state;
             ch->configured = true;
         }
-        state_unlock(ctx, changed, &state_snapshot);
+        state_unlock(ctx, changed);
     }
 
     if (changed && ctx->enable_mqtt) {
-        mqtt_publish_channel(&state_snapshot, ch_num);
+        mqtt_publish_channel(ctx->pool_state, ch_num);
     }
 
     return true;
@@ -3698,7 +3706,7 @@ static bool handle_channel_category(
     if (state_lock(ctx, "channel category")) {
         ctx->pool_state->channels[ch_num - 1].category = category;
         ctx->pool_state->channels[ch_num - 1].configured = true;
-        state_unlock(ctx, true, NULL);
+        state_unlock(ctx, true);
     }
 
     return true;
@@ -3769,7 +3777,6 @@ static bool handle_light_zone_enabled(
 
     bool newly_configured = false;
     bool should_publish = false;
-    pool_state_t state_snapshot;
 
     if (state_lock(ctx, "light zone enabled")) {
         newly_configured = enabled && !ctx->pool_state->lighting[zone_idx].configured;
@@ -3777,7 +3784,7 @@ static bool handle_light_zone_enabled(
         ctx->pool_state->lighting[zone_idx].configured = (enabled != 0);
 
         should_publish = (enabled != 0);
-        state_unlock(ctx, true, &state_snapshot);
+        state_unlock(ctx, true);
     }
 
     if (newly_configured) {
@@ -3785,7 +3792,7 @@ static bool handle_light_zone_enabled(
     }
 
     if (should_publish && ctx->enable_mqtt) {
-        mqtt_publish_light(&state_snapshot, zone_idx + 1);
+        mqtt_publish_light(ctx->pool_state, zone_idx + 1);
     }
 
     return true;
@@ -3822,7 +3829,6 @@ static bool handle_light_zone_state(
 
     bool should_publish = false;
     uint8_t zone_num = 0;
-    pool_state_t state_snapshot;
 
     if (state_lock(ctx, "light zone state")) {
         ctx->pool_state->lighting[zone_idx].zone = zone_idx + 1;
@@ -3833,11 +3839,11 @@ static bool handle_light_zone_state(
             zone_num = ctx->pool_state->lighting[zone_idx].zone;
         }
 
-        state_unlock(ctx, true, &state_snapshot);
+        state_unlock(ctx, true);
     }
 
     if (should_publish && ctx->enable_mqtt) {
-        mqtt_publish_light(&state_snapshot, zone_num);
+        mqtt_publish_light(ctx->pool_state, zone_num);
     }
 
     return true;
@@ -3869,7 +3875,6 @@ static bool handle_light_zone_color(
 
     bool should_publish = false;
     uint8_t zone_num = 0;
-    pool_state_t state_snapshot;
 
     if (state_lock(ctx, "light zone color")) {
         ctx->pool_state->lighting[zone_idx].color = color;
@@ -3879,11 +3884,11 @@ static bool handle_light_zone_color(
             zone_num = ctx->pool_state->lighting[zone_idx].zone;
         }
 
-        state_unlock(ctx, true, &state_snapshot);
+        state_unlock(ctx, true);
     }
 
     if (should_publish && ctx->enable_mqtt) {
-        mqtt_publish_light(&state_snapshot, zone_num);
+        mqtt_publish_light(ctx->pool_state, zone_num);
     }
 
     return true;
@@ -3913,18 +3918,17 @@ static bool handle_light_zone_multicolor(
 
     ESP_LOGI(TAG, "%s Lighting zone %d multicolor - %s", addr_info, zone_idx + 1, capable ? "Yes" : "No");
 
-    pool_state_t state_snapshot;
     bool should_publish = false;
 
     if (state_lock(ctx, "light zone multicolor")) {
         ctx->pool_state->lighting[zone_idx].multicolor = (capable != 0);
         ctx->pool_state->lighting[zone_idx].multicolor_valid = true;
         should_publish = ctx->pool_state->lighting[zone_idx].configured;
-        state_unlock(ctx, true, &state_snapshot);
+        state_unlock(ctx, true);
     }
 
     if (ctx->enable_mqtt && should_publish) {
-        mqtt_publish_light(&state_snapshot, zone_idx + 1);
+        mqtt_publish_light(ctx->pool_state, zone_idx + 1);
     }
 
     return true;
@@ -3959,18 +3963,17 @@ static bool handle_light_zone_name(
         record_undocumented(data, len);
     }
 
-    pool_state_t state_snapshot;
     bool should_publish = false;
 
     if (state_lock(ctx, "light zone name")) {
         ctx->pool_state->lighting[zone_idx].name_id = name_id;
         ctx->pool_state->lighting[zone_idx].name_valid = true;
         should_publish = ctx->pool_state->lighting[zone_idx].configured;
-        state_unlock(ctx, true, &state_snapshot);
+        state_unlock(ctx, true);
     }
 
     if (ctx->enable_mqtt && should_publish) {
-        mqtt_publish_light(&state_snapshot, zone_idx + 1);
+        mqtt_publish_light(ctx->pool_state, zone_idx + 1);
     }
 
     return true;
@@ -4007,7 +4010,6 @@ static bool handle_light_zone_active(
 
     bool should_publish = false;
     uint8_t zone_num = 0;
-    pool_state_t state_snapshot;
 
     if (state_lock(ctx, "light zone active")) {
         ctx->pool_state->lighting[zone_idx].active = (active != 0);
@@ -4017,11 +4019,11 @@ static bool handle_light_zone_active(
             zone_num = ctx->pool_state->lighting[zone_idx].zone;
         }
 
-        state_unlock(ctx, true, &state_snapshot);
+        state_unlock(ctx, true);
     }
 
     if (should_publish && ctx->enable_mqtt) {
-        mqtt_publish_light(&state_snapshot, zone_num);
+        mqtt_publish_light(ctx->pool_state, zone_num);
     }
 
     return true;
@@ -4063,7 +4065,6 @@ static bool handle_valve_label(
     }
 
     // Update pool state
-    pool_state_t state_snapshot;
     if (!state_lock(ctx, "valve label")) return true;
     int slot = -1;
     for (int i = 0; i < MAX_REGISTER_LABELS; i++) {
@@ -4088,11 +4089,11 @@ static bool handle_valve_label(
             sizeof(ctx->pool_state->valves[valve_idx].name) - 1);
     ctx->pool_state->valves[valve_idx].name[sizeof(ctx->pool_state->valves[valve_idx].name) - 1] = '\0';
 
-    state_unlock(ctx, slot >= 0, &state_snapshot);
+    state_unlock(ctx, slot >= 0);
 
     // Re-publish valve discovery and state now that the name is known
     if (ctx->enable_mqtt) {
-        mqtt_publish_valve(&state_snapshot, zone_num);
+        mqtt_publish_valve(ctx->pool_state, zone_num);
     }
 
     return true;
@@ -4220,15 +4221,14 @@ static bool handle_favourite_label(
 
     ESP_LOGI(TAG, "%s Favourite %d label (0x%02X) - \"%s\"", addr_info, index + 1, reg_id, label);
 
-    pool_state_t state_snapshot;
     if (!state_lock(ctx, "favourite label")) return true;
     strncpy(ctx->pool_state->favourites[index].name, label,
             sizeof(ctx->pool_state->favourites[index].name) - 1);
     ctx->pool_state->favourites[index].name[sizeof(ctx->pool_state->favourites[index].name) - 1] = '\0';
     ctx->pool_state->favourites[index].name_valid = true;
-    state_unlock(ctx, true, &state_snapshot);
+    state_unlock(ctx, true);
 
-    mqtt_publish_favourite(&state_snapshot);
+    mqtt_publish_favourite(ctx->pool_state);
     return true;
 }
 
@@ -4253,23 +4253,22 @@ static bool handle_active_favourite(
         record_undocumented(data, len);
     }
 
-    pool_state_t state_snapshot;
     bool should_publish = false;
     if (state_lock(ctx, "active favourite")) {
         ctx->pool_state->active_favourite = value;
         ctx->pool_state->active_favourite_valid = true;
         should_publish = true;
-        state_unlock(ctx, true, &state_snapshot);
+        state_unlock(ctx, true);
     }
 
     char fallback[24];
     ESP_LOGI(TAG, "%s Active favourite - %s (0x%02X)", addr_info,
-             favourite_log_name(should_publish ? &state_snapshot : NULL, value,
+             favourite_log_name(ctx->pool_state, value,
                                 fallback, sizeof(fallback)),
              value);
 
     if (should_publish) {
-        mqtt_publish_favourite(&state_snapshot);
+        mqtt_publish_favourite(ctx->pool_state);
     }
     return true;
 }
@@ -4301,13 +4300,12 @@ static bool handle_favourite_enable(
         record_undocumented(data, len);
     }
 
-    pool_state_t state_snapshot;
     if (!state_lock(ctx, "favourite enable")) return true;
     ctx->pool_state->favourites[index].enabled = enabled;
     ctx->pool_state->favourites[index].enabled_valid = true;
-    state_unlock(ctx, true, &state_snapshot);
+    state_unlock(ctx, true);
 
-    mqtt_publish_favourite(&state_snapshot);
+    mqtt_publish_favourite(ctx->pool_state);
     return true;
 }
 
@@ -4398,7 +4396,6 @@ static bool handle_channel_status(
     int filter_state = -1;  // Filter channel's reported state, -1 if it has none
 
     // Update pool state
-    pool_state_t state_snapshot;
     if (state_lock(ctx, "channel status")) {
         ctx->pool_state->num_channels = num_channels;
 
@@ -4475,7 +4472,7 @@ static bool handle_channel_status(
             ch_num++;
         }
 
-        state_unlock(ctx, true, &state_snapshot);
+        state_unlock(ctx, true);
     }
 
     // Learn whether the Filter channel drives a multi-speed pump. Done outside
@@ -4485,13 +4482,13 @@ static bool handle_channel_status(
         filter_pump_type_learn((uint8_t)filter_state);
     }
 
-    // Publish all channels using snapshot (outside mutex)
+    // Publish all channels (outside mutex)
     if (ctx->enable_mqtt) {
         for (int i = 0; i < num_to_publish; i++) {
-            mqtt_publish_channel(&state_snapshot, channels_to_publish[i]);
+            mqtt_publish_channel(ctx->pool_state, channels_to_publish[i]);
         }
         if (publish_pump) {
-            mqtt_publish_pump(&state_snapshot);
+            mqtt_publish_pump(ctx->pool_state);
         }
     }
 
@@ -4532,7 +4529,6 @@ static bool handle_pump_speed(
         ESP_LOGI(TAG, "%s Pump speed - %u RPM", addr_info, speed_rpm);
     }
 
-    pool_state_t snapshot;
     if (!state_lock(ctx, "pump speed")) return true;
     ctx->pool_state->pump_speed = speed_rpm;
     ctx->pool_state->pump_speed_valid = true;
@@ -4545,7 +4541,7 @@ static bool handle_pump_speed(
         ctx->pool_state->pump_power_watts_valid = true;
     }
 
-    state_unlock(ctx, true, &snapshot);
+    state_unlock(ctx, true);
 
     // Remember across reboots that this install has a telemetry pump, so the
     // Filter-off zeroing works before the first broadcast of the next boot.
@@ -4557,7 +4553,7 @@ static bool handle_pump_speed(
     }
 
     if (ctx->enable_mqtt) {
-        mqtt_publish_pump(&snapshot);
+        mqtt_publish_pump(ctx->pool_state);
     }
 
     return true;
@@ -4715,7 +4711,7 @@ bool decode_message(const uint8_t *data, int len, message_decoder_context_t *ctx
     // Register source address in the seen-devices registry (skip broadcast)
     if (!(src_hi == 0xFF && src_lo == 0xFF) && state_lock(ctx, "seen device registry")) {
         find_or_insert_seen_device_locked(ctx->pool_state, src_hi, src_lo);
-        state_unlock(ctx, false, NULL);
+        state_unlock(ctx, false);
     }
 
     bool decoded = dispatch_message(data, len, payload, payload_len, addr_info, ctx);
@@ -4737,7 +4733,7 @@ bool decode_message(const uint8_t *data, int len, message_decoder_context_t *ctx
                 else         ctx->pool_state->seen_devices[idx].unknown_count++;
             }
         }
-        state_unlock(ctx, false, NULL);
+        state_unlock(ctx, false);
     }
     if (record_frame) unknown_buffer_record(data, len, UNKNOWN_REASON_UNHANDLED);
 
@@ -4897,21 +4893,26 @@ static bool dispatch_message(
     // differs. Dispatched by CMD byte and routed by the channel byte
     // (payload[0]): 0x01=pH, 0x02=ORP.
     if (cmd == 0x1D && payload_len >= 1) {
-        if (payload[0] == 0x00) {
+        if (payload[0] == CHLOR_SLOT_OUTPUT_LEVEL) {
             return handle_chlor_output_level(data, len, payload, payload_len, addr_info, ctx);
         }
-        if (payload[0] == 0x01) {
+        if (payload[0] == CHLOR_SLOT_PH) {
             return handle_chlor_ph_setpoint(data, len, payload, payload_len, addr_info, ctx);
         }
-        if (payload[0] == 0x02) {
+        if (payload[0] == CHLOR_SLOT_ORP) {
             return handle_chlor_orp_setpoint(data, len, payload, payload_len, addr_info, ctx);
         }
     }
+    // Chlorinator setpoint request (CMD 0x1E) — source-agnostic; the
+    // Touchscreen sends it and so can we (0xAC1D).
+    if (cmd == 0x1E) {
+        return handle_chlor_setpoint_request(data, len, payload, payload_len, addr_info, ctx);
+    }
     if (cmd == 0x1F && payload_len >= 1) {
-        if (payload[0] == 0x01) {
+        if (payload[0] == CHLOR_SLOT_PH) {
             return handle_chlor_ph_reading(data, len, payload, payload_len, addr_info, ctx);
         }
-        if (payload[0] == 0x02) {
+        if (payload[0] == CHLOR_SLOT_ORP) {
             return handle_chlor_orp_reading(data, len, payload, payload_len, addr_info, ctx);
         }
     }

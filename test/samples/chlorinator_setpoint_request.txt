@@ -1,0 +1,51 @@
+# CMD 0x1E chlorinator setpoint request — RolaChem (0x0090), Touchscreen fw 2.8, 2026-12-01.
+# Touchscreen taps pH 7.5 -> 7.4 and ORP 670 -> 680 -> 670 (one 0x1E per tap).
+# The RolaChem reports the new pH in its next regular 0x1D cycle (12:47:10), not at once.
+I (01:46:07.575) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 1E 0F FD 01 4B 00 4C 03
+I (01:46:07.575) MSG_DECODER: [Touch Screen -> Broadcast] Chlorinator pH setpoint request - 7.5
+I (01:46:10.364) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 12 0D 2F 00 00 03
+I (01:46:10.364) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator status - 0x00
+I (01:46:10.554) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1D 0F 3C 01 4B 00 4C 03
+I (01:46:10.554) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator pH setpoint - 7.5
+I (01:46:10.744) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1D 0F 3C 02 9E 02 A2 03
+I (01:46:10.744) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator ORP setpoint - 670 mV
+I (01:46:10.934) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1F 0F 3E 01 4B 00 4C 03
+I (01:46:10.934) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator pH reading - 7.5
+I (01:46:11.124) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1F 0F 3E 02 91 02 95 03
+I (01:46:11.124) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator ORP reading - 657 mV
+I (01:46:25.824) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 1E 0F FD 01 4A 00 4B 03
+I (01:46:25.824) MSG_DECODER: [Touch Screen -> Broadcast] Chlorinator pH setpoint request - 7.4
+I (01:46:30.434) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 1E 0F FD 02 A3 02 A7 03
+I (01:46:30.434) MSG_DECODER: [Touch Screen -> Broadcast] Chlorinator ORP setpoint request - 675 mV
+I (01:46:31.314) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 1E 0F FD 02 A8 02 AC 03
+I (01:46:31.314) MSG_DECODER: [Touch Screen -> Broadcast] Chlorinator ORP setpoint request - 680 mV
+I (01:46:34.424) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 1E 0F FD 02 A3 02 A7 03
+I (01:46:34.424) MSG_DECODER: [Touch Screen -> Broadcast] Chlorinator ORP setpoint request - 675 mV
+I (01:46:34.994) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 1E 0F FD 02 9E 02 A2 03
+I (01:46:34.994) MSG_DECODER: [Touch Screen -> Broadcast] Chlorinator ORP setpoint request - 670 mV
+
+# Next RolaChem cycle: pH setpoint now 7.4
+I (01:47:10.655) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 12 0D 2F 00 00 03
+I (01:47:10.655) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator status - 0x00
+I (01:47:10.844) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1D 0F 3C 01 4A 00 4B 03
+I (01:47:10.844) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator pH setpoint - 7.4
+I (01:47:11.034) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1D 0F 3C 02 9E 02 A2 03
+I (01:47:11.034) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator ORP setpoint - 670 mV
+I (01:47:11.224) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1F 0F 3E 01 4B 00 4C 03
+I (01:47:11.224) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator pH reading - 7.5
+I (01:47:11.424) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1F 0F 3E 02 91 02 95 03
+I (01:47:11.424) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator ORP reading - 657 mV
+
+# Touchscreen requests pH 7.5; the next cycle reports it
+I (01:48:45.054) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 1E 0F FD 01 4B 00 4C 03
+I (01:48:45.054) MSG_DECODER: [Touch Screen -> Broadcast] Chlorinator pH setpoint request - 7.5
+I (01:49:10.074) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 12 0D 2F 00 00 03
+I (01:49:10.074) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator status - 0x00
+I (01:49:10.264) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1D 0F 3C 01 4B 00 4C 03
+I (01:49:10.264) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator pH setpoint - 7.5
+I (01:49:10.454) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1D 0F 3C 02 9E 02 A2 03
+I (01:49:10.454) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator ORP setpoint - 670 mV
+I (01:49:10.644) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1F 0F 3E 01 4B 00 4C 03
+I (01:49:10.644) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator pH reading - 7.5
+I (01:49:10.834) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1F 0F 3E 02 91 02 95 03
+I (01:49:10.834) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator ORP reading - 657 mV
