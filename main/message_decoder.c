@@ -272,6 +272,7 @@ static const cmd_name_entry_t CMD_NAME_TABLE[] = {
     {0x18, "Pump Speed Command"},
     {0x19, "Temp Set Cmd"},
     {0x1D, "Chlorinator Setpoint"},
+    {0x1E, "Chlorinator Setpoint Req"},
     {0x1F, "Chlorinator Reading"},
     {0x25, "Valve Sync"},
     {0x26, "Configuration"},
@@ -1349,10 +1350,10 @@ static bool handle_chlor_statistic(
         value = UINT16_LE(payload, 2);
         switch (payload[0]) {
         case REG_ID_CHLOR_LOWEST_PH:
-            ESP_LOGI(TAG, "%s Chlorinator lowest pH measured - %.1f", addr_info, value / 10.0);
+            ESP_LOGI(TAG, "%s Chlorinator lowest pH measured - %.1f", addr_info, value / (double)CHLOR_PH_SCALE);
             break;
         case REG_ID_CHLOR_HIGHEST_PH:
-            ESP_LOGI(TAG, "%s Chlorinator highest pH measured - %.1f", addr_info, value / 10.0);
+            ESP_LOGI(TAG, "%s Chlorinator highest pH measured - %.1f", addr_info, value / (double)CHLOR_PH_SCALE);
             break;
         case REG_ID_CHLOR_LOWEST_ORP:
             ESP_LOGI(TAG, "%s Chlorinator lowest ORP measured - %" PRIu32 " mV", addr_info, value);
@@ -2918,7 +2919,7 @@ static bool handle_chlor_ph_setpoint(
     if (payload_len < 3) return false;
 
     uint16_t value = UINT16_LE(payload, 1);
-    ESP_LOGI(TAG, "%s Chlorinator pH setpoint - %.1f", addr_info, value / 10.0);
+    ESP_LOGI(TAG, "%s Chlorinator pH setpoint - %.1f", addr_info, value / (double)CHLOR_PH_SCALE);
 
     // Update state and publish
     pool_state_t snapshot;
@@ -2965,6 +2966,36 @@ static bool handle_chlor_orp_setpoint(
 }
 
 /**
+ * Handler: Chlorinator setpoint request (CMD 0x1E) — log-only.
+ * Dispatched on the CMD byte alone (source-agnostic).
+ *
+ * Asks the chlorinator to change its pH or ORP setpoint; same
+ * `{slot, value_lo, value_hi}` payload as CMD 0x1D. Sent by the Touchscreen
+ * on every up/down tap, and accepted from 0xAC1D too. The chlorinator reports
+ * the new value in its next CMD 0x1D, which is what updates the state: a
+ * request is not a confirmed setpoint.
+ */
+static bool handle_chlor_setpoint_request(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    if (payload_len < 3) return false;
+
+    uint16_t value = UINT16_LE(payload, 1);
+    if (payload[0] == CHLOR_SLOT_PH) {
+        ESP_LOGI(TAG, "%s Chlorinator pH setpoint request - %.1f", addr_info, value / (double)CHLOR_PH_SCALE);
+        return true;
+    }
+    if (payload[0] == CHLOR_SLOT_ORP) {
+        ESP_LOGI(TAG, "%s Chlorinator ORP setpoint request - %d mV", addr_info, value);
+        return true;
+    }
+    return false;
+}
+
+/**
  * Handler: Chlorinator pH reading (CMD 0x1F, channel 0x01) — source-agnostic.
  * Same `{channel, value_lo, value_hi}` payload from both 0x0090 RolaChem and
  * 0x0084 Viron chlorinators; dispatched in dispatch_message() by CMD byte.
@@ -2978,7 +3009,7 @@ static bool handle_chlor_ph_reading(
     if (payload_len < 3) return false;
 
     uint16_t value = UINT16_LE(payload, 1);
-    ESP_LOGI(TAG, "%s Chlorinator pH reading - %.1f", addr_info, value / 10.0);
+    ESP_LOGI(TAG, "%s Chlorinator pH reading - %.1f", addr_info, value / (double)CHLOR_PH_SCALE);
 
     // Update state and publish
     pool_state_t snapshot;
@@ -4897,21 +4928,26 @@ static bool dispatch_message(
     // differs. Dispatched by CMD byte and routed by the channel byte
     // (payload[0]): 0x01=pH, 0x02=ORP.
     if (cmd == 0x1D && payload_len >= 1) {
-        if (payload[0] == 0x00) {
+        if (payload[0] == CHLOR_SLOT_OUTPUT_LEVEL) {
             return handle_chlor_output_level(data, len, payload, payload_len, addr_info, ctx);
         }
-        if (payload[0] == 0x01) {
+        if (payload[0] == CHLOR_SLOT_PH) {
             return handle_chlor_ph_setpoint(data, len, payload, payload_len, addr_info, ctx);
         }
-        if (payload[0] == 0x02) {
+        if (payload[0] == CHLOR_SLOT_ORP) {
             return handle_chlor_orp_setpoint(data, len, payload, payload_len, addr_info, ctx);
         }
     }
+    // Chlorinator setpoint request (CMD 0x1E) — source-agnostic; the
+    // Touchscreen sends it and so can we (0xAC1D).
+    if (cmd == 0x1E) {
+        return handle_chlor_setpoint_request(data, len, payload, payload_len, addr_info, ctx);
+    }
     if (cmd == 0x1F && payload_len >= 1) {
-        if (payload[0] == 0x01) {
+        if (payload[0] == CHLOR_SLOT_PH) {
             return handle_chlor_ph_reading(data, len, payload, payload_len, addr_info, ctx);
         }
-        if (payload[0] == 0x02) {
+        if (payload[0] == CHLOR_SLOT_ORP) {
             return handle_chlor_orp_reading(data, len, payload, payload_len, addr_info, ctx);
         }
     }

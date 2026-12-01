@@ -208,6 +208,12 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
             esp_mqtt_client_subscribe(s_mqtt_client, topic, 0);
         }
 
+        // Subscribe to chlorinator pH/ORP setpoint commands
+        snprintf(topic, sizeof(topic), "pool/%s/chlorinator/ph_setpoint/set", device_id);
+        esp_mqtt_client_subscribe(s_mqtt_client, topic, 0);
+        snprintf(topic, sizeof(topic), "pool/%s/chlorinator/orp_setpoint/set", device_id);
+        esp_mqtt_client_subscribe(s_mqtt_client, topic, 0);
+
         // Subscribe to the system baseline power config
         snprintf(topic, sizeof(topic), "pool/%s/system/power/set", device_id);
         esp_mqtt_client_subscribe(s_mqtt_client, topic, 0);

@@ -135,6 +135,14 @@ The bus doesn't say whether your filter pump is multi-speed, so the options star
 
 Also available over MQTT: publish an option string to `pool/<device_id>/channel/<N>/mode/set`.
 
+## Chlorinator Setpoints
+
+With a chemistry chlorinator (RolaChem or Viron) on the bus, the **`pH Setpoint`** and **`ORP Setpoint`** entities can be changed from Home Assistant. Home Assistant accepts pH 7.0–8.0 in steps of 0.1, and ORP 600–800 mV in steps of 5. These limits are tighter than the Touchscreen's (pH 4.0–10.0, ORP 200–900 mV), so a mistyped value or a misbehaving automation can't set an extreme target. Values outside them can still be set at the Touchscreen.
+
+The chlorinator doesn't confirm a change straight away. It reports its setpoints about once a minute, so a new value can take up to a minute to show in Home Assistant. Until then the entity keeps showing the old one. Changes made at the Touchscreen or on the chlorinator itself show up the same way.
+
+Also available over MQTT: publish a number to `pool/<device_id>/chlorinator/ph_setpoint/set` (e.g. `7.4`) or `pool/<device_id>/chlorinator/orp_setpoint/set` (e.g. `670`).
+
 ## Power and Energy Monitoring
 
 The Connect 10 doesn't meter power. The one exception is a Viron XT variable-speed pump, which broadcasts its real wattage on the bus — everything else (lights, heaters, blowers, cleaners) draws whatever it draws with nothing on the bus to say so.
@@ -464,7 +472,7 @@ Documents the proprietary serial protocol used by the Connect 10, reverse-engine
 - **Device addresses** — Touch screen (`0x0050`), controller (`0x006F`), chlorinator (`0x0090`), internet gateway (`0x00F0`)
 - **30+ decoded message types** — temperatures, channel states, lighting zones (state, colour, name, multicolor capability), chlorinator pH/ORP, controller clock, firmware versions, gateway network status, and more
 - **Register system** — A unified register/slot dispatch mechanism used for channel names, types, lighting colors, and labels
-- **Control commands** — How to toggle channels, set temperature setpoints, control lighting zones, switch pool/spa mode, and control the heater (all sent from the firmware's own bus address `0xAC1D`)
+- **Control commands** — How to toggle channels, set temperature setpoints, control lighting zones, switch pool/spa mode, control the heater, and set chlorinator pH/ORP setpoints (all sent from the firmware's own bus address `0xAC1D`)
 - **Checksum algorithm** and message validation rules
 
 ### [OTA_UPDATE.md](OTA_UPDATE.md) — Over-The-Air Firmware Updates

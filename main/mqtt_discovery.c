@@ -1424,26 +1424,39 @@ static void publish_orp_discovery(const char *device_id, const char *mac_suffix)
 }
 
 // ======================================================
-// pH Setpoint Sensor Discovery
+// pH Setpoint Number Discovery
 // ======================================================
 
+// The state comes from the chlorinator's CMD 0x1D, not from the command, so
+// after a change the entity shows the new value once the next ~60 s cycle
+// confirms it.
 static void publish_ph_setpoint_discovery(const char *device_id, const char *mac_suffix)
 {
     char avail_topic[128];
     char state_topic[128];
+    char command_topic[128];
     snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
     snprintf(state_topic, sizeof(state_topic), "pool/%s/chlorinator/state", device_id);
+    snprintf(command_topic, sizeof(command_topic), "pool/%s/chlorinator/ph_setpoint/set", device_id);
 
     char uid[64];
     snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_ph_setpoint", mac_suffix);
 
+    // Earlier firmware published the setpoint as a read-only sensor.
+    remove_discovery("sensor", uid);
+
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "name", "pH Setpoint");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
+    cJSON_AddStringToObject(root, "command_topic", command_topic);
     cJSON_AddStringToObject(root, "value_template", "{{ value_json.ph_setpoint }}");
     cJSON_AddStringToObject(root, "device_class", "ph");
     cJSON_AddStringToObject(root, "icon", "mdi:ph");
-    add_entity_ids(root, "sensor", mac_suffix, uid, "ph_setpoint");
+    cJSON_AddNumberToObject(root, "min", CHLOR_PH_SETPOINT_MIN);
+    cJSON_AddNumberToObject(root, "max", CHLOR_PH_SETPOINT_MAX);
+    cJSON_AddNumberToObject(root, "step", 1.0 / CHLOR_PH_SCALE);
+    cJSON_AddStringToObject(root, "mode", "box");
+    add_entity_ids(root, "number", mac_suffix, uid, "ph_setpoint");
     cJSON_AddStringToObject(root, "availability_topic", avail_topic);
     cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
 
@@ -1454,32 +1467,43 @@ static void publish_ph_setpoint_discovery(const char *device_id, const char *mac
         return;
     }
     ESP_LOGI(TAG, "Publishing pH setpoint discovery: %s", json_str);
-    publish_discovery("sensor", uid, json_str);
+    publish_discovery("number", uid, json_str);
     cJSON_free(json_str);
     cJSON_Delete(root);
 }
 
 // ======================================================
-// ORP Setpoint Sensor Discovery
+// ORP Setpoint Number Discovery
 // ======================================================
 
+// Confirmed by the chlorinator's CMD 0x1D, as for the pH setpoint above.
 static void publish_orp_setpoint_discovery(const char *device_id, const char *mac_suffix)
 {
     char avail_topic[128];
     char state_topic[128];
+    char command_topic[128];
     snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
     snprintf(state_topic, sizeof(state_topic), "pool/%s/chlorinator/state", device_id);
+    snprintf(command_topic, sizeof(command_topic), "pool/%s/chlorinator/orp_setpoint/set", device_id);
 
     char uid[64];
     snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_orp_setpoint", mac_suffix);
+
+    // Earlier firmware published the setpoint as a read-only sensor.
+    remove_discovery("sensor", uid);
 
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "name", "ORP Setpoint");
     cJSON_AddStringToObject(root, "device_class", "voltage");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
+    cJSON_AddStringToObject(root, "command_topic", command_topic);
     cJSON_AddStringToObject(root, "value_template", "{{ value_json.orp_setpoint }}");
     cJSON_AddStringToObject(root, "unit_of_measurement", "mV");
-    add_entity_ids(root, "sensor", mac_suffix, uid, "orp_setpoint");
+    cJSON_AddNumberToObject(root, "min", CHLOR_ORP_SETPOINT_MIN_MV);
+    cJSON_AddNumberToObject(root, "max", CHLOR_ORP_SETPOINT_MAX_MV);
+    cJSON_AddNumberToObject(root, "step", CHLOR_ORP_SETPOINT_STEP_MV);
+    cJSON_AddStringToObject(root, "mode", "box");
+    add_entity_ids(root, "number", mac_suffix, uid, "orp_setpoint");
     cJSON_AddStringToObject(root, "availability_topic", avail_topic);
     cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
 
@@ -1490,7 +1514,7 @@ static void publish_orp_setpoint_discovery(const char *device_id, const char *ma
         return;
     }
     ESP_LOGI(TAG, "Publishing ORP setpoint discovery: %s", json_str);
-    publish_discovery("sensor", uid, json_str);
+    publish_discovery("number", uid, json_str);
     cJSON_free(json_str);
     cJSON_Delete(root);
 }

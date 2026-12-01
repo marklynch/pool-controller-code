@@ -91,6 +91,16 @@
 #define TEMP_SETPOINT_MIN_C            10      // Minimum allowable setpoint temperature (°C)
 #define TEMP_SETPOINT_MAX_C            42      // Maximum allowable setpoint temperature (°C)
 
+// Chlorinator setpoints accepted from Home Assistant (sent as CMD 0x1E).
+// Deliberately narrower than the Touchscreen (pH 4.0-10.0, ORP 200-900 mV),
+// so a mistyped or automated value can't set an extreme target remotely; the
+// full range stays available at the Touchscreen. See PROTOCOL.md CMD 0x1E.
+#define CHLOR_PH_SETPOINT_MIN          7.0     // Minimum allowable pH setpoint
+#define CHLOR_PH_SETPOINT_MAX          8.0     // Maximum allowable pH setpoint
+#define CHLOR_ORP_SETPOINT_MIN_MV      600     // Minimum allowable ORP setpoint (mV)
+#define CHLOR_ORP_SETPOINT_MAX_MV      800     // Maximum allowable ORP setpoint (mV)
+#define CHLOR_ORP_SETPOINT_STEP_MV     5       // ORP step the Touchscreen uses (mV)
+
 #define MAX_CHANNELS                   8       // Maximum number of controllable channels
 #define MAX_HEATERS                    2       // Maximum number of heaters
 #define MAX_LIGHT_ZONES                8       // Maximum number of light zones (protocol max)
@@ -140,7 +150,11 @@
 #define TCP_UART_BUFFER_SIZE           64     // UART read buffer for TCP bridge - large enough for typical bus messages
 #define TCP_BUFFER_SIZE                256     // TCP socket buffer size
 #define TCP_LINE_BUFFER_SIZE           512     // Line buffering for TCP bridge
-#define TCP_TASK_STACK_SIZE            8192    // TCP bridge task stack size
+// Bus reader/decoder task stack. Decoding a frame can publish to MQTT, including
+// a Home Assistant discovery config and its log line, all on this stack: a
+// chlorinator setpoint peaks at about 8.3 KB (-fstack-usage on the C6), since
+// the handler holds a pool_state_t copy (~2.6 KB) while it publishes.
+#define TCP_TASK_STACK_SIZE            12288   // TCP bridge task stack size
 #define TCP_TASK_PRIORITY              5       // TCP bridge task priority
 
 // ======================================================

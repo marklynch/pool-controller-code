@@ -826,7 +826,7 @@ void mqtt_publish_chlorinator(const pool_state_t *current_state)
     // pH reading
     if (current_state->ph_valid) {
         len += snprintf(payload + len, sizeof(payload) - len,
-                       "\"ph\":%.1f", current_state->ph_reading / 10.0);
+                       "\"ph\":%.1f", current_state->ph_reading / (double)CHLOR_PH_SCALE);
     } else {
         len += snprintf(payload + len, sizeof(payload) - len, "\"ph\":null");
     }
@@ -834,7 +834,7 @@ void mqtt_publish_chlorinator(const pool_state_t *current_state)
     // pH setpoint
     if (current_state->ph_setpoint_valid) {
         len += snprintf(payload + len, sizeof(payload) - len,
-                       ",\"ph_setpoint\":%.1f", current_state->ph_setpoint / 10.0);
+                       ",\"ph_setpoint\":%.1f", current_state->ph_setpoint / (double)CHLOR_PH_SCALE);
     } else {
         len += snprintf(payload + len, sizeof(payload) - len, ",\"ph_setpoint\":null");
     }
@@ -862,7 +862,7 @@ void mqtt_publish_chlorinator(const pool_state_t *current_state)
             len += snprintf(payload + len, sizeof(payload) - len, ",\"%s\":null", key);
         } else if (chlor_stat_is_ph((chlor_stat_t)i)) {
             len += snprintf(payload + len, sizeof(payload) - len,
-                           ",\"%s\":%.1f", key, current_state->chlor_stats[i] / 10.0);
+                           ",\"%s\":%.1f", key, current_state->chlor_stats[i] / (double)CHLOR_PH_SCALE);
         } else {
             len += snprintf(payload + len, sizeof(payload) - len,
                            ",\"%s\":%" PRIu32, key, current_state->chlor_stats[i]);
@@ -896,7 +896,7 @@ void mqtt_publish_chlorinator(const pool_state_t *current_state)
            sizeof(current_state->chlor_stats_valid));
 
     ESP_LOGI(TAG, "Published chlorinator: pH=%.1f (sp=%.1f), ORP=%d (sp=%d), chlor_output_level=%d",
-             current_state->ph_reading / 10.0, current_state->ph_setpoint / 10.0,
+             current_state->ph_reading / (double)CHLOR_PH_SCALE, current_state->ph_setpoint / (double)CHLOR_PH_SCALE,
              current_state->orp_reading, current_state->orp_setpoint,
              current_state->chlor_output_level);
 }

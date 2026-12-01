@@ -123,6 +123,15 @@ const uint8_t* multicolor_light_color_codes(uint8_t light_type, int *count);
 #define CHANNEL_CATEGORY_HEATER_POWER   0x03  // Controlled Heater Power
 #define CHANNEL_CATEGORY_SECONDARY_HEATER 0x05  // Secondary Heater (0x04 not observed)
 
+// Slot byte (payload[0]) of the chlorinator setpoint request (CMD 0x1E),
+// setpoint (CMD 0x1D) and reading (CMD 0x1F) messages.
+#define CHLOR_SLOT_OUTPUT_LEVEL 0x00
+#define CHLOR_SLOT_PH           0x01
+#define CHLOR_SLOT_ORP          0x02
+
+// pH values (setpoints and readings) are carried as pH x 10, e.g. 74 = 7.4.
+#define CHLOR_PH_SCALE          10
+
 // Register IDs used in CMD 0x38 (register data) and CMD 0x3A (register write).
 // See PROTOCOL.md Appendix A for the full dispatch table.
 typedef enum {
