@@ -97,7 +97,7 @@
 // full range stays available at the Touchscreen. See PROTOCOL.md CMD 0x1E.
 #define CHLOR_PH_SETPOINT_MIN          7.0     // Minimum allowable pH setpoint
 #define CHLOR_PH_SETPOINT_MAX          8.0     // Maximum allowable pH setpoint
-#define CHLOR_ORP_SETPOINT_MIN_MV      600     // Minimum allowable ORP setpoint (mV)
+#define CHLOR_ORP_SETPOINT_MIN_MV      300     // Minimum allowable ORP setpoint (mV)
 #define CHLOR_ORP_SETPOINT_MAX_MV      800     // Maximum allowable ORP setpoint (mV)
 #define CHLOR_ORP_SETPOINT_STEP_MV     5       // ORP step the Touchscreen uses (mV); HA values are rounded to it
 

@@ -896,9 +896,9 @@ void test_chlor_orp_setpoint(void)
     send_cmd("chlorinator/orp_setpoint/set", "800");
     TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x20 && s_uart_buf[12] == 0x03,
                 "chlorinator/orp_setpoint/set 800: upper limit accepted");
-    send_cmd("chlorinator/orp_setpoint/set", "600");
-    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x58 && s_uart_buf[12] == 0x02,
-                "chlorinator/orp_setpoint/set 600: lower limit accepted");
+    send_cmd("chlorinator/orp_setpoint/set", "300");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x2C && s_uart_buf[12] == 0x01,
+                "chlorinator/orp_setpoint/set 300: lower limit accepted");
 
     send_cmd("chlorinator/orp_setpoint/set", "680.0");
     TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0xA8 && s_uart_buf[12] == 0x02,
@@ -917,9 +917,9 @@ void test_chlor_orp_setpoint(void)
     send_cmd("chlorinator/orp_setpoint/set", "798");
     TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x20 && s_uart_buf[12] == 0x03,
                 "chlorinator/orp_setpoint/set 798: rounded to the 800 limit, not past it");
-    send_cmd("chlorinator/orp_setpoint/set", "601");
-    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x58 && s_uart_buf[12] == 0x02,
-                "chlorinator/orp_setpoint/set 601: rounded to the 600 limit");
+    send_cmd("chlorinator/orp_setpoint/set", "301");
+    TEST_ASSERT(s_uart_calls == 1 && s_uart_buf[11] == 0x2C && s_uart_buf[12] == 0x01,
+                "chlorinator/orp_setpoint/set 301: rounded to the 300 limit");
 }
 
 void test_chlor_setpoint_rejected(void)
@@ -933,7 +933,7 @@ void test_chlor_setpoint_rejected(void)
         {"chlorinator/ph_setpoint/set",  ""},
         {"chlorinator/ph_setpoint/set",  "nan"},
         {"chlorinator/ph_setpoint/set",  "inf"},
-        {"chlorinator/orp_setpoint/set", "595"},
+        {"chlorinator/orp_setpoint/set", "295"},
         {"chlorinator/orp_setpoint/set", "805"},
         {"chlorinator/orp_setpoint/set", "200"},   // Touchscreen minimum
         {"chlorinator/orp_setpoint/set", "900"},   // Touchscreen maximum

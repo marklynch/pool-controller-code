@@ -1607,9 +1607,9 @@ Asks the chlorinator to change its pH or ORP setpoint. Broadcast by the Touchscr
   | | Touchscreen | Pool Controller (Home Assistant) | Typical pool target |
   |---|---|---|---|
   | pH  | 4.0–10.0, step 0.1 | 7.0–8.0, step 0.1 | 7.4–7.6 |
-  | ORP | 200–900 mV, step 5 | 600–800 mV, step 5 | 650–750 mV |
+  | ORP | 200–900 mV, step 5 | 300–800 mV, step 5 | 650–750 mV without CYA; lower with CYA |
 
-  The Touchscreen's limits are what it allows on its chlorinator setup screen. Our firmware keeps to a narrower band when sending `0x1E` from Home Assistant, so a mistyped or automated value can't set an extreme target remotely. A low pH setpoint means a lot of acid dosing. Below about 650 mV ORP, sanitising is generally too weak. What the chlorinator itself accepts outside the Touchscreen's limits has not been tested.
+  The Touchscreen's limits are what it allows on its chlorinator setup screen. Our firmware keeps to a narrower band when sending `0x1E` from Home Assistant, so a mistyped or automated value can't set an extreme target remotely. A low pH setpoint means a lot of acid dosing. The right ORP target depends on the cyanuric acid (CYA, stabiliser) level: CYA holds chlorine in a form the ORP probe reads lower, so a stabilised pool can be adequately sanitised at a target as low as about 350 mV, while an unstabilised pool needs about 650 mV or more. What the chlorinator itself accepts outside the Touchscreen's limits has not been tested.
 - Whether the Viron (`0x0084`) also reports the change through register frames has not been captured here.
 
 ---

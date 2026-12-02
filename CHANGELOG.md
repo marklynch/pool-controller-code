@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Deprecated
 ### Security
 
+## [2.2.1] - 2026-12-02
+### Fixed
+- Fixed the ORP set range to be 300 to 800 as targets as low as 350 are recommended when using CYA (cyanuric acid)
+
 ## [2.2.0] - 2026-12-01
 ### Added
 - Added Home Assistant control of the chlorinator's pH and ORP setpoints. The `pH Setpoint` and `ORP Setpoint` entities are now numbers, replacing the read-only sensors, so they change entity ID from `sensor.…` to `number.…` and dashboards or automations using the old IDs need updating. Home Assistant accepts pH 7.0–8.0 and ORP 600–800 mV (rounded to the Touchscreen's 5 mV steps), narrower than the Touchscreen's pH 4.0–10.0 and ORP 200–900 mV, so a mistyped or automated value can't set an extreme target. A new value shows once the chlorinator confirms it in its next report, up to a minute later

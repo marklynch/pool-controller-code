@@ -137,7 +137,7 @@ Also available over MQTT: publish an option string to `pool/<device_id>/channel/
 
 ## Chlorinator Setpoints
 
-With a chemistry chlorinator (RolaChem or Viron) on the bus, the **`pH Setpoint`** and **`ORP Setpoint`** entities can be changed from Home Assistant. Home Assistant accepts pH 7.0–8.0 in steps of 0.1, and ORP 600–800 mV in steps of 5 (a value in between, e.g. from an automation, is rounded to the nearest 5 mV). These limits are tighter than the Touchscreen's (pH 4.0–10.0, ORP 200–900 mV), so a mistyped value or a misbehaving automation can't set an extreme target. Values outside them can still be set at the Touchscreen.
+With a chemistry chlorinator (RolaChem or Viron) on the bus, the **`pH Setpoint`** and **`ORP Setpoint`** entities can be changed from Home Assistant. Home Assistant accepts pH 7.0–8.0 in steps of 0.1, and ORP 300–800 mV in steps of 5 (a value in between, e.g. from an automation, is rounded to the nearest 5 mV). These limits are tighter than the Touchscreen's (pH 4.0–10.0, ORP 200–900 mV), so a mistyped value or a misbehaving automation can't set an extreme target. Values outside them can still be set at the Touchscreen.
 
 The chlorinator doesn't confirm a change straight away. It reports its setpoints about once a minute, so a new value can take up to a minute to show in Home Assistant. Until then the entity keeps showing the old one. Changes made at the Touchscreen or on the chlorinator itself show up the same way.
 
