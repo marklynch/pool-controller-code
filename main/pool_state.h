@@ -381,6 +381,13 @@ typedef struct {
     uint8_t chlor_output_level;       // Chlorine output level 1–8 (from VX 11S v3, address 0x0081)
     bool chlor_output_level_valid;
 
+    // VX 11S v3 (0x0081) Safety Backwash: on at each CMD 0x1C 01, off at 0x1C 00
+    // or once no 0x1C has arrived for BACKWASH_TIMEOUT_MS. Valid once the chlorinator has been heard
+    // (its CMD 0x12 status), so the entity exists before the first backwash.
+    bool backwash_active;
+    bool backwash_valid;
+    uint32_t backwash_last_ms;        // When the last CMD 0x1C arrived (ms since boot)
+
     // Controller time/clock
     uint8_t controller_minutes;
     uint8_t controller_hours;

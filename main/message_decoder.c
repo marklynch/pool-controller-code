@@ -172,6 +172,9 @@ static const char *MSG_TYPE_PUMP_SPEED =              "02 00 A0 FF FF 80 00 3B 0
 static const char *MSG_TYPE_PUMP_SPEED_V2 =           "02 00 A0 FF FF 80 00 3B 10 6B";
 static const char *MSG_TYPE_PUMP_BUTTONS =            "02 00 A0 FF FF 80 00 1B 0D 48";
 
+// 81 VX 11S v3 Salt Chlorinator
+static const char *MSG_TYPE_VX11S_BACKWASH =          "02 00 81 FF FF 80 00 1C 0D 2A";
+
 // ======================================================
 // Lookup tables and constants
 // ======================================================
@@ -829,6 +832,39 @@ static void expire_pump_readings(message_decoder_context_t *ctx)
              PUMP_READING_STALE_MS / 1000);
     if (ctx->enable_mqtt) {
         mqtt_publish_pump(ctx->pool_state);
+    }
+}
+
+// A VX 11S v3 repeats CMD 0x1C once a minute, in its regular status cycle, for
+// as long as a Safety Backwash runs, and may send nothing when the run ends. 150 s
+// is two and a half cycles: one garbled 0x1C does not end the backwash, since
+// the next one arrives ~120 s after the last good one.
+#define BACKWASH_TIMEOUT_MS (150 * 1000)
+
+/**
+ * Turn the backwash state off once no CMD 0x1C has arrived for
+ * BACKWASH_TIMEOUT_MS, and publish the change.
+ */
+static void expire_backwash(message_decoder_context_t *ctx)
+{
+    pool_state_t *state = ctx->pool_state;
+    uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    bool cleared = false;
+    uint32_t silent_ms = 0;
+    if (!state_lock(ctx, "backwash expiry")) return;
+    if (state->backwash_active) {
+        silent_ms = now_ms - state->backwash_last_ms;
+        if (silent_ms >= BACKWASH_TIMEOUT_MS) {
+            state->backwash_active = false;
+            cleared = true;
+        }
+    }
+    state_unlock(ctx, cleared);
+    if (!cleared) return;
+
+    ESP_LOGI(TAG, "Safety backwash - ended (no CMD 0x1C for %.1f s)", silent_ms / 1000.0);
+    if (ctx->enable_mqtt) {
+        mqtt_publish_backwash(ctx->pool_state);
     }
 }
 
@@ -3091,6 +3127,16 @@ static bool handle_vx11s_status(
         ESP_LOGI(TAG, "%s VX 11S v3 Salt Chlorinator status: 0x%02X", addr_info, data_byte);
     }
 
+    // The chlorinator is present, so its backwash state is known (off until a
+    // CMD 0x1C says otherwise). This creates the entity before the first backwash.
+    if (!state_lock(ctx, "backwash presence")) return true;
+    bool newly_valid = !ctx->pool_state->backwash_valid;
+    ctx->pool_state->backwash_valid = true;
+    state_unlock(ctx, newly_valid);
+
+    if (newly_valid && ctx->enable_mqtt) {
+        mqtt_publish_backwash(ctx->pool_state);
+    }
     return true;
 }
 
@@ -4617,6 +4663,49 @@ static bool handle_pump_buttons(
 }
 
 /**
+ * Handler: VX 11S v3 Safety Backwash broadcast (CMD 0x1C, source 0x0081).
+ * Payload 0x01 is sent once when Safety Backwash starts (just after the
+ * chlorinator's CMD 0x0F request for the Filter channel), then once a minute,
+ * alongside the CMD 0x12 status, until the run ends. Payload 0x00 has been seen
+ * when a run ended on one of those cycles. A run that ends between cycles sends
+ * nothing, so expire_backwash() turns the state off once no 0x1C has arrived
+ * for BACKWASH_TIMEOUT_MS. See PROTOCOL.md command `0x1C`.
+ */
+static bool handle_vx11s_backwash(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    if (payload_len < 1) return false;
+
+    uint8_t value = payload[0];
+    if (value > 0x01) {
+        // Flag anything else for verification, and leave the backwash state
+        // alone until its meaning is known.
+        ESP_LOGW(TAG, "%s Safety backwash - unexpected value 0x%02X (expected 0x00 or 0x01)",
+                 addr_info, value);
+        record_undocumented(data, len);
+        return true;
+    }
+
+    bool active = value == 0x01;
+    ESP_LOGI(TAG, "%s Safety backwash - %s (0x%02X)", addr_info,
+             active ? "active" : "ended", value);
+
+    if (!state_lock(ctx, "backwash state")) return true;
+    ctx->pool_state->backwash_active = active;
+    ctx->pool_state->backwash_valid = true;
+    ctx->pool_state->backwash_last_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    state_unlock(ctx, true);
+
+    if (ctx->enable_mqtt) {
+        mqtt_publish_backwash(ctx->pool_state);
+    }
+    return true;
+}
+
+/**
  * Handler: Connect 8/10 Controller -> Touchscreen heartbeat (CMD 0x2B)
  * Pattern: "02 00 62 00 50 80 00 2B 0E 6D"
  *
@@ -4740,6 +4829,7 @@ bool decode_message(const uint8_t *data, int len, message_decoder_context_t *ctx
     // Checked on every frame, as the bus is never quiet for long.
     expire_chlor_readings(ctx);
     expire_pump_readings(ctx);
+    expire_backwash(ctx);
 
     return decoded;
 }
@@ -5076,6 +5166,11 @@ static bool dispatch_message(
 
     if (match_pattern(data, len, MSG_TYPE_PUMP_BUTTONS)) {
         return handle_pump_buttons(data, len, payload, payload_len, addr_info, ctx);
+    }
+
+    // VX 11S v3 Salt Chlorinator (0x0081) messages
+    if (match_pattern(data, len, MSG_TYPE_VX11S_BACKWASH)) {
+        return handle_vx11s_backwash(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // No handler matched - log as unknown

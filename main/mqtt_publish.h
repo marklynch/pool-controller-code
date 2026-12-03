@@ -79,4 +79,7 @@ void mqtt_publish_favourite(const pool_state_t *state);
 // Publish controller service mode (ON/OFF) from pool state
 void mqtt_publish_service_mode(const pool_state_t *current_state);
 
+// Publish the VX 11S v3 chlorinator's Safety Backwash state (ON/OFF) from pool state
+void mqtt_publish_backwash(const pool_state_t *current_state);
+
 #endif // MQTT_PUBLISH_H

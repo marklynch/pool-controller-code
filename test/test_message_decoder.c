@@ -66,6 +66,8 @@ void mqtt_publish_heater_config(const pool_state_t *state, int index)
 void mqtt_publish_chlorinator(const pool_state_t *state) {}
 void mqtt_publish_pump(const pool_state_t *state) {}
 void mqtt_publish_service_mode(const pool_state_t *state) {}
+static int backwash_publishes = 0;
+void mqtt_publish_backwash(const pool_state_t *state) { backwash_publishes++; }
 void mqtt_publish_light(const pool_state_t *state, uint8_t zone) {}
 void mqtt_publish_channel(const pool_state_t *state, uint8_t channel) {}
 void mqtt_publish_valve(const pool_state_t *state, uint8_t valve_num) {}
@@ -1869,6 +1871,66 @@ void test_chlor_readings_expire(void)
 }
 
 /**
+ * Test: the VX 11S v3 Safety Backwash state. The chlorinator's CMD 0x12 status
+ * makes it known (off); CMD 0x1C turns it on; it stays on while a 0x1C keeps
+ * arriving within 150 s, and turns off at a 0x1C 00 or 150 s after the last one.
+ * Real messages: chlorinator.txt
+ */
+void test_vx11s_backwash_state(void)
+{
+    init_test_context();
+    test_ctx.enable_mqtt = true;
+    backwash_publishes = 0;
+
+    uint8_t status[]   = {0x02, 0x00, 0x81, 0xFF, 0xFF, 0x80, 0x00, 0x12, 0x0D, 0x20, 0x00, 0x00, 0x03};
+    uint8_t backwash[] = {0x02, 0x00, 0x81, 0xFF, 0xFF, 0x80, 0x00, 0x1C, 0x0D, 0x2A, 0x01, 0x01, 0x03};
+    uint8_t ended[]    = {0x02, 0x00, 0x81, 0xFF, 0xFF, 0x80, 0x00, 0x1C, 0x0D, 0x2A, 0x00, 0x00, 0x03};
+    uint8_t unknown[]  = {0x02, 0x00, 0x81, 0xFF, 0xFF, 0x80, 0x00, 0x1C, 0x0D, 0x2A, 0x02, 0x02, 0x03};
+
+    TEST_ASSERT(!test_pool_state.backwash_valid, "Backwash state should start unknown");
+
+    decode_message(status, sizeof(status), &test_ctx);
+    TEST_ASSERT(test_pool_state.backwash_valid && !test_pool_state.backwash_active,
+                "Chlorinator status should make the backwash state known and off");
+    TEST_ASSERT(backwash_publishes == 1, "Becoming known should publish once");
+    decode_message(status, sizeof(status), &test_ctx);
+    TEST_ASSERT(backwash_publishes == 1, "A repeat status should not publish again");
+
+    decode_message(unknown, sizeof(unknown), &test_ctx);
+    TEST_ASSERT(!test_pool_state.backwash_active, "An unexpected 0x1C value should not start a backwash");
+
+    decode_message(backwash, sizeof(backwash), &test_ctx);
+    TEST_ASSERT(test_pool_state.backwash_active, "CMD 0x1C 01 should turn the backwash on");
+
+    // A 0x1C missed: the next arrives ~120 s later, inside the timeout.
+    mock_tick += 120 * 1000;
+    decode_message(status, sizeof(status), &test_ctx);
+    TEST_ASSERT(test_pool_state.backwash_active, "Backwash should stay on 120 s after a 0x1C");
+    decode_message(backwash, sizeof(backwash), &test_ctx);
+
+    mock_tick += 150 * 1000 - 1;
+    decode_message(status, sizeof(status), &test_ctx);
+    TEST_ASSERT(test_pool_state.backwash_active, "Backwash should stay on just under 150 s after the last 0x1C");
+
+    int publishes = backwash_publishes;
+    mock_tick += 1;
+    decode_message(status, sizeof(status), &test_ctx);
+    TEST_ASSERT(!test_pool_state.backwash_active && test_pool_state.backwash_valid,
+                "Backwash should turn off 150 s after the last 0x1C, and stay known");
+    TEST_ASSERT(backwash_publishes == publishes + 1, "Expiring a backwash should publish");
+
+    decode_message(backwash, sizeof(backwash), &test_ctx);
+    decode_message(unknown, sizeof(unknown), &test_ctx);
+    TEST_ASSERT(test_pool_state.backwash_active, "An unexpected 0x1C value should not end a backwash");
+    publishes = backwash_publishes;
+    decode_message(ended, sizeof(ended), &test_ctx);
+    TEST_ASSERT(!test_pool_state.backwash_active && test_pool_state.backwash_valid,
+                "CMD 0x1C 00 should turn the backwash off at once");
+    TEST_ASSERT(backwash_publishes == publishes + 1, "Ending a backwash should publish");
+    test_ctx.enable_mqtt = false;
+}
+
+/**
  * Test: Chlorinator pump mode unicast
  * Real message: 02 00 84 00 50 80 00 0F 0E 73 01 03 04 03 (Low)
  * Pump mode = payload[1] = 0x03
@@ -2593,6 +2655,7 @@ int main(void)
     test_decode_chlor_set_pump_mode();
     test_decode_chlor_set_pump_mode_bad_byte0();
     test_decode_chlor_set_pump_mode_bad_mode();
+    test_vx11s_backwash_state();
 
     // Pump tests
     printf("\n--- Pump Tests ---\n");

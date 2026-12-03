@@ -25,6 +25,7 @@ void mqtt_publish_temperature_sensor_discovery_single(uint8_t hi, uint8_t lo,
                                                      uint8_t sensor, bool single)
 { discoveries++; }
 void mqtt_publish_pump_discovery_single(bool with_power) { discoveries++; }
+void mqtt_publish_backwash_discovery_single(void) { discoveries++; }
 
 int main(void)
 {
@@ -79,10 +80,28 @@ int main(void)
     assert(count == 11 && discoveries == 3);
     assert(strcmp(payloads[9], payloads[10]) == 0);
     assert(strstr(payloads[10], "\"speed_rpm\":2850"));
+
+    /* Safety Backwash: nothing until the chlorinator is heard, then discovery
+     * once and a state publish only on each change. */
+    mqtt_publish_backwash(&state);
+    assert(count == 11 && discoveries == 3);
+    state.backwash_valid = true;
+    mqtt_publish_backwash(&state);
+    assert(count == 12 && discoveries == 4);
+    assert(strcmp(topics[11], "pool/test/backwash/state") == 0 && strcmp(payloads[11], "OFF") == 0);
+    mqtt_publish_backwash(&state);
+    assert(count == 12);
+    state.backwash_active = true;
+    mqtt_publish_backwash(&state);
+    assert(count == 13 && discoveries == 4 && strcmp(payloads[12], "ON") == 0);
+    state.backwash_active = false;
+    mqtt_publish_backwash(&state);
+    assert(count == 14 && discoveries == 4 && strcmp(payloads[13], "OFF") == 0);
+
     connected = false;
     mqtt_publish_temperature_reading(&state, 0, 1);
     mqtt_publish_pump(&state);
-    assert(count == 11);
-    puts("MQTT publisher: independent sensors, unchanged samples, not-connected nulls and disconnect passed");
+    assert(count == 14);
+    puts("MQTT publisher: independent sensors, unchanged samples, not-connected nulls, Safety Backwash and disconnect passed");
     return 0;
 }

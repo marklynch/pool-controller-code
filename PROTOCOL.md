@@ -30,6 +30,7 @@ This document describes the proprietary serial protocol used by the Connect 10 p
   - [0x19 — Temperature Setpoint Command ✅](#0x19--temperature-setpoint-command-)
   - [0x1A — Heater Toggle Command ✅](#0x1a--heater-toggle-command-)
   - [0x1B — Pump Button Activity ✅](#0x1b--pump-button-activity-)
+  - [0x1C — Chlorinator Safety Backwash ⚠️](#0x1c--chlorinator-safety-backwash-️)
   - [0x1D — Chlorinator Setpoint ⚠️](#0x1d--chlorinator-setpoint-️)
   - [0x1E — Chlorinator Setpoint Request ✅](#0x1e--chlorinator-setpoint-request-)
   - [0x1F — Chlorinator Reading ✅](#0x1f--chlorinator-reading-)
@@ -243,6 +244,7 @@ Click any CMD in the first column to jump to the full section in [Commands](#com
 | [`0x18`](#0x18--pump-speed-command-)                           | Pump Speed Command                  | `0x0050`, `0x0084` → `0x00A0` Viron XT Pump                            | Set pump speed (low/med/high)                                                       | Yes                     |
 | [`0x1A`](#0x1a--heater-toggle-command-)                             | Heater Toggle Command               | `0x0050` → `0x007F` All Heaters                                        | Unicast frame with no data (LEN `0x0B`, FRAME_TYPE `00 00`) that toggles the heater on/off; sent in a mode change when the heater needs switching | Yes (log-only)          |
 | [`0x1B`](#0x1b--pump-button-activity-)                         | Pump Button Activity                | `0x00A0` Viron XT Pump → Broadcast                                      | Speed button pressed on pump (Low/Med/High)                                                  | Yes (log-only)          |
+| [`0x1C`](#0x1c--chlorinator-safety-backwash-️)                  | Chlorinator Safety Backwash         | `0x0081` VX 11S v3 → Broadcast                                          | `01` while a Safety Backwash run is in progress, repeated every ~60 s; `00` marks the end only of a run that ends on one of those cycles | Yes                     |
 | [`0x19`](#0x19--temperature-setpoint-command-)                 | Temperature Setpoint Command        | `0x00F0` Gateway, `0x0050` Touchscreen, `0xAC1D` → Broadcast           | Sub-dispatched by slot byte (`0x01`/`0x02` Pool/Spa from Gateway, `0x03` heater pair from Touchscreen); dispatched on CMD byte alone | Yes (unified handler)   |
 | [`0x1D`](#0x1d--chlorinator-setpoint-️)                         | Chlorinator Setpoint                | `0x0090` RolaChem, `0x0084` Viron, `0x0081` VX 11S v3 → Broadcast         | Byte 10: `0x00`=chlorine output level (VX 11S v3 only), `0x01`=pH, `0x02`=ORP; dispatched on CMD byte alone | Yes (unified handler)   |
 | [`0x1E`](#0x1e--chlorinator-setpoint-request-)                 | Chlorinator Setpoint Request        | `0x0050` Touchscreen, `0xAC1D` → Broadcast                              | Byte 10: `0x01`=pH, `0x02`=ORP; same payload as `0x1D`, which carries the confirmed value; dispatched on CMD byte alone | Yes (log-only; sent for HA setpoint changes) |
@@ -1489,6 +1491,55 @@ Broadcast by the Viron XT Pump (`0x00A0`) when one of the three preset speed but
 
 ---
 
+### 0x1C — Chlorinator Safety Backwash ⚠️
+
+Broadcast by the VX 11S v3 Salt Chlorinator (`0x0081`) while a Safety Backwash run, started from its own panel, is in progress.
+
+**Pattern:** `02 00 81 FF FF 80 00 1C 0D 2A`
+
+**Example:**
+
+```
+02 00 81 FF FF 80 00 1C 0D 2A 01 01 03
+                              ^^ Safety Backwash active
+                                 ^^ Data checksum
+```
+
+**Data Fields:**
+
+- Byte 10: `0x01` while a backwash run is in progress; `0x00` when it has ended (see below, not sent for every run)
+- Byte 11: Data checksum (equals byte 10, the only payload byte)
+
+**Sequence** (one capture, two backwash runs: a 2-minute backwash, then a 1-minute rinse):
+
+```
++0 ms        0x0081 → 0x0050  0x0F  Set channel state - channel 1 -> On (0x02)
++90 ms       0x0081 → Bcast   0x1C  01
+next cycle   0x0081 → Bcast   0x12  status 00          ┐ the chlorinator's normal
+             0x0081 → Bcast   0x1C  01                 │ ~60 s cycle, with 0x1C
+             0x0081 → Bcast   0x1D  output level       ┘ between 0x12 and 0x1D
+...          (0x1C repeats on each cycle while the run lasts)
+end of run   0x1C 00 in place of 0x1C 01, if the run ends on a cycle;
+             otherwise nothing, and the next cycle has no 0x1C
+```
+
+**Notes:**
+
+- The panel's Safety Backwash button runs the pump with the cell unpowered. The first press starts a 1-minute run; each further press adds 1 minute, up to 3 minutes in all, and a press after that turns the backwash off. On a bus with a Touchscreen, the chlorinator first asks for pump flow with [0x0F](#0x0f--set-channel-state-) (channel 1, `0x02` On). The Touchscreen then sets a multi-speed Filter channel to High, even if it was on Low before. The Filter channel stays on High when the run ends.
+- `0x1C` is sent two ways:
+  - **Once at the button press, as a start marker.** It goes out 90 ms after the chlorinator's `0x0F`: that is its usual spacing between consecutive frames. The Touchscreen's reaction and the pump's boot come after it, so `0x1C` is not a reply to either. In both runs it arrived away from the chlorinator's ~60 s cycle, with no `0x12` before it.
+  - **In each ~60 s cycle while the run lasts.** The cycle runs on the chlorinator's own clock, not from the start of the run. It drifted from :22.44 to :21.79 past the minute over the capture, the same before, during and after both runs, and starting a run did not reset it.
+- **Detecting a run:**
+  - **Start:** a `0x1C` that comes within a fraction of a second after a `0x0F` (channel 1 → On) from `0x0081`, with no `0x12` before it. The Pool and Spa buttons send no `0x0F`, so the pair points to a backwash. A `0x1C` inside a cycle with no start seen (for example, after the listener has rebooted) means a run is in progress but its start time is unknown.
+  - **End:** `0x1C 00` has been seen once, between `0x12` and `0x1D`, in a cycle that fell 120 s after the start of a 2-minute run. Runs that ended between cycles sent no frame at their end and no `0x00` afterwards. For those, a cycle where `0x12` is followed by `0x1D` with no `0x1C` between them means the run is over. That cycle can come up to ~60 s after the real end.
+  - **Length:** the payload does not give it: the 2-minute and the 1-minute runs both sent `01`. Since each press adds a whole minute, a run can only end at its start + 1, 2 or 3 minutes, however far apart the presses were. Those times are 60 s apart, so exactly one of them falls between the last cycle with a `0x1C` and the first cycle without one. In the capture this gave 2 minutes (start 23:34:37; `0x1C` cycle at 23:36:22, none at 23:37:22) and 1 minute (start 23:36:54; `0x1C` cycle at 23:37:22, none at 23:38:22). That matches the presses, and the times the pump lost power (it is plugged into this chlorinator's outlet).
+  - **Cancel:** cancelling from the panel sends nothing: no frame at the press and no `0x1C 00`, and the next cycle has no `0x1C`. Seen twice, once with four presses in quick succession and once about 90 s into a 2-minute run. Only the first press of a run sends the `0x0F` + `0x1C` pair; the presses that add a minute, or turn the run off, are silent.
+  - A new `0x0F` + `0x1C` pair starts a new run, even if the previous run's last `0x1C` cycle has not yet been missed.
+- Unconfirmed: whether a 3-minute run fits the length rule above, whether the `0x12` → `0x1C` → `0x1D` order holds every time (seen in 3 cycles), and whether `0x1C` is only a status broadcast or something the Touchscreen or the pump acts on.
+- Decoded in code by `handle_vx11s_backwash`. Each `0x1C 01` turns the Safety Backwash state on (the Home Assistant binary sensor "Safety Backwash", and `backwash` in `/status`), and `0x1C 00` turns it off. `expire_backwash` also turns it off once no `0x1C` has arrived for `BACKWASH_TIMEOUT_MS` (150 s, so one garbled `0x1C` doesn't end it). The chlorinator's `0x12` status makes the state known, as off, so the entity exists before the first backwash. Any other value leaves the state unchanged and is recorded on the Unknown Messages page.
+
+---
+
 ### 0x1D — Chlorinator Setpoint ⚠️
 
 Setpoint broadcasts from chlorinator devices. The slot byte (byte 10) selects which value the message carries. Three sources are known; slots `0x01` and `0x02` come from the chemistry controllers while slot `0x00` comes from the VX 11S v3 Salt Chlorinator.
@@ -1563,7 +1614,11 @@ Chlorine output level, slot `0x00`.
 - Per the VX 11S v3 manual: "This 'chlorine output level' only applies to Pool Mode. When the Chlorinator is in Spa mode, the chlorine output will be at level 1."
 - During a Pool→Spa transition the device continued broadcasting the displayed level value (e.g. `03`) unchanged — it seems to broadcast the configured level, not the effective output?
 - The chlorine output level value is user-set via the physical buttons. Unsure if it is bus-controllable.
-- The device has physical Pool mode, Spa mode, and Safety Backwash buttons with indicator LEDs. Whether pressing these buttons generates bus traffic is unconfirmed.
+- The device has physical Pool mode, Spa mode, and Safety Backwash buttons with indicator LEDs:
+  - **Pool mode** (On / Standby/Off) sends nothing on the bus. It switches the chlorinator's 3-pin pump socket, and AstralPool chlorinators cut power to the pump completely in Standby/Off, per the Viron XT pump manual. A Viron XT pump plugged into that socket stops sending [0x3B](#0x3b--pump-speed-telemetry-) and sends its [0x0A](#0x0a--firmware-version-) firmware version when power returns, as it boots.
+  - **Spa mode** sends nothing on the bus either. On a bus with a Touchscreen, the chlorinator follows the Touchscreen's mode: a Spa press on the chlorinator reverts to Pool on its own, while a mode change made at the Touchscreen (or through the Gateway or this firmware) switches the chlorinator's Spa LED on. The VX 3 Series manual says the mode buttons send a message "to other Hurlcon equipment (if fitted)"; this has not been seen on a bus with a Touchscreen.
+  - **Safety Backwash** sends a [0x0F](#0x0f--set-channel-state-) request for the Filter channel, then [0x1C](#0x1c--chlorinator-safety-backwash-️) for the length of the run.
+- Neither the `0x12` status nor this message changed while the chlorinator's LOW SALT warning flickered, or when Pool mode was switched off.
 
 ---
 
