@@ -103,7 +103,6 @@ static bool match_pattern(const uint8_t *data, int data_len, const char *pattern
 // 50 Main Controller (Connect 10)
 static const char *MSG_TYPE_TEMP_SETTING =          "02 00 50 FF FF 80 00 17 10 F7";
 static const char *MSG_TYPE_CONFIG =                "02 00 50 FF FF 80 00 26 0E 04";
-static const char *MSG_TYPE_MODE =                  "02 00 50 FF FF 80 00 14 0D F1";
 static const char *MSG_TYPE_CHANNELS =              "02 00 50 00 6F 80 00 0D 0D 5B";
 static const char *MSG_TYPE_CHANNEL_STATUS =        "02 00 50 FF FF 80 00 0B 25 00";
 static const char *MSG_TYPE_LIGHT_CONFIG =          "02 00 50 FF FF 80 00 06 0E E4";
@@ -1912,8 +1911,7 @@ static bool handle_temp_setting(
 }
 
 /**
- * Handler: Mode message (Spa/Pool)
- * Pattern: "02 00 50 FF FF 80 00 14 0D F1"
+ * Handler: Mode (CMD 0x14) — Spa/Pool broadcast.
  */
 static bool handle_mode(
     const uint8_t *data, int len,
@@ -4910,6 +4908,12 @@ static bool dispatch_message(
         return handle_set_channel_state(data, len, payload, payload_len, addr_info, ctx);
     }
 
+    // Mode (CMD 0x14) — dispatched on the CMD byte alone; only the
+    // Touchscreen (0x0050) observed sending it so far
+    if (cmd == 0x14) {
+        return handle_mode(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Mode toggle command (CMD 0x15) — source-agnostic. Both forms toggle the
     // mode: the frame with no data, and the 1-byte form, whatever the byte
     // holds.
@@ -5115,10 +5119,6 @@ static bool dispatch_message(
     }
 
     // Operational messages
-    if (match_pattern(data, len, MSG_TYPE_MODE)) {
-        return handle_mode(data, len, payload, payload_len, addr_info, ctx);
-    }
-
     if (match_pattern(data, len, MSG_TYPE_CHANNELS)) {
         return handle_channels(data, len, payload, payload_len, addr_info, ctx);
     }
