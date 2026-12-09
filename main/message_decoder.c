@@ -104,11 +104,9 @@ static bool match_pattern(const uint8_t *data, int data_len, const char *pattern
 static const char *MSG_TYPE_TEMP_SETTING =          "02 00 50 FF FF 80 00 17 10 F7";
 static const char *MSG_TYPE_CHANNELS =              "02 00 50 00 6F 80 00 0D 0D 5B";
 
-// Heater commands (Touchscreen 0x0050 -> All Heaters 0x007F), sent as a pair
-// whenever the Touchscreen switches the heater. See PROTOCOL.md commands `0x1A`
-// and `0x41`.
+// Heater toggle command (Touchscreen 0x0050 -> All Heaters 0x007F). See
+// PROTOCOL.md command `0x1A`.
 static const char *MSG_TYPE_HEATER_TOGGLE_CMD =     "02 00 50 00 7F 00 00 1A 0B F6";
-static const char *MSG_TYPE_HEATER_TARGET_STATE =    "02 00 50 00 7F 80 00 41 0E A0";
 
 // Water temperature reading (CMD 0x16) is dispatched source-agnostically in
 // dispatch_message() — see PROTOCOL.md command `0x16`. Observed from the
@@ -5140,6 +5138,12 @@ static bool dispatch_message(
         return handle_config(data, len, payload, payload_len, addr_info, ctx);
     }
 
+    // Heater target state (CMD 0x41) — dispatched on the CMD byte alone; only
+    // the Touchscreen (0x0050), to All Heaters (0x007F), observed sending it
+    if (cmd == 0x41) {
+        return handle_heater_target_state(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Operational messages
     if (match_pattern(data, len, MSG_TYPE_CHANNELS)) {
         return handle_channels(data, len, payload, payload_len, addr_info, ctx);
@@ -5160,10 +5164,6 @@ static bool dispatch_message(
 
     if (match_pattern(data, len, MSG_TYPE_HEATER_TOGGLE_CMD)) {
         return handle_heater_toggle_cmd(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    if (match_pattern(data, len, MSG_TYPE_HEATER_TARGET_STATE)) {
-        return handle_heater_target_state(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // Viron Pump Telemetry (0x00A0) messages
