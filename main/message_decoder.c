@@ -102,7 +102,6 @@ static bool match_pattern(const uint8_t *data, int data_len, const char *pattern
 // Message type patterns (messages start with 0x02, end with 0x03)
 // 50 Main Controller (Connect 10)
 static const char *MSG_TYPE_TEMP_SETTING =          "02 00 50 FF FF 80 00 17 10 F7";
-static const char *MSG_TYPE_CONFIG =                "02 00 50 FF FF 80 00 26 0E 04";
 static const char *MSG_TYPE_CHANNELS =              "02 00 50 00 6F 80 00 0D 0D 5B";
 
 // Heater commands (Touchscreen 0x0050 -> All Heaters 0x007F), sent as a pair
@@ -1960,8 +1959,8 @@ static bool handle_mode_toggle_cmd(
 }
 
 /**
- * Handler: Configuration message
- * Pattern: "02 00 50 FF FF 80 00 26 0E 04"
+ * Handler: Configuration (CMD 0x26) — temperature scale, step, heater
+ * state and heat/cool mode bits.
  */
 static bool handle_config(
     const uint8_t *data, int len,
@@ -5135,8 +5134,9 @@ static bool dispatch_message(
         return handle_controller_time(data, len, payload, payload_len, addr_info, ctx);
     }
 
-    // Configuration messages
-    if (match_pattern(data, len, MSG_TYPE_CONFIG)) {
+    // Configuration (CMD 0x26) — dispatched on the CMD byte alone; only the
+    // Touchscreen (0x0050) observed sending it so far
+    if (cmd == 0x26) {
         return handle_config(data, len, payload, payload_len, addr_info, ctx);
     }
 
