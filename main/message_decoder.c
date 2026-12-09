@@ -105,7 +105,6 @@ static const char *MSG_TYPE_TEMP_SETTING =          "02 00 50 FF FF 80 00 17 10 
 static const char *MSG_TYPE_CONFIG =                "02 00 50 FF FF 80 00 26 0E 04";
 static const char *MSG_TYPE_CHANNELS =              "02 00 50 00 6F 80 00 0D 0D 5B";
 static const char *MSG_TYPE_CHANNEL_STATUS =        "02 00 50 FF FF 80 00 0B 25 00";
-static const char *MSG_TYPE_LIGHT_CONFIG =          "02 00 50 FF FF 80 00 06 0E E4";
 
 // Heater commands (Touchscreen 0x0050 -> All Heaters 0x007F), sent as a pair
 // whenever the Touchscreen switches the heater. See PROTOCOL.md commands `0x1A`
@@ -3172,8 +3171,7 @@ static bool handle_set_channel_state(
 }
 
 /**
- * Handler: Light configuration message
- * Pattern: "02 00 50 FF FF 80 00 06 0E E4"
+ * Handler: Lighting zone configuration (CMD 0x06) — a zone's on/off state.
  */
 static bool handle_light_config(
     const uint8_t *data, int len,
@@ -5088,6 +5086,12 @@ static bool dispatch_message(
         return handle_register_write_request(data, len, payload, payload_len, addr_info, ctx);
     }
 
+    // Lighting zone configuration (CMD 0x06) — dispatched on the CMD byte
+    // alone; only the Touchscreen (0x0050) observed sending it so far
+    if (cmd == 0x06) {
+        return handle_light_config(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Lighting zone color broadcast (CMD 0x07) — dispatched on the CMD byte
     // alone; only the Touchscreen (0x0050) observed sending it so far
     if (cmd == 0x07) {
@@ -5119,10 +5123,6 @@ static bool dispatch_message(
     }
 
     // Configuration messages
-    if (match_pattern(data, len, MSG_TYPE_LIGHT_CONFIG)) {
-        return handle_light_config(data, len, payload, payload_len, addr_info, ctx);
-    }
-
     if (match_pattern(data, len, MSG_TYPE_CONFIG)) {
         return handle_config(data, len, payload, payload_len, addr_info, ctx);
     }
