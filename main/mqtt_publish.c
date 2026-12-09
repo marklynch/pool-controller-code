@@ -35,6 +35,7 @@ static struct {
     bool chlor_stats[CHLOR_STAT_COUNT];
     bool pump;
     bool service_mode;
+    bool backwash;
 } s_discovery_published = {0};
 
 // Whether each temperature sensor's last publish was a not-connected null, so
@@ -986,6 +987,8 @@ void mqtt_publish_pump_energy(double energy_kwh)
 
 void mqtt_publish_service_mode(const pool_state_t *current_state)
 {
+    if (!mqtt_client_is_connected()) return;
+
     // Check if anything changed
     if (s_last_published_state.service_mode_valid == current_state->service_mode_valid &&
         s_last_published_state.service_mode == current_state->service_mode) {
@@ -1012,6 +1015,40 @@ void mqtt_publish_service_mode(const pool_state_t *current_state)
     s_last_published_state.service_mode_valid = current_state->service_mode_valid;
 
     ESP_LOGI(TAG, "Published service mode: %s", payload);
+}
+
+// ======================================================
+// Safety Backwash Publishing
+// ======================================================
+
+void mqtt_publish_backwash(const pool_state_t *current_state)
+{
+    if (!mqtt_client_is_connected()) return;
+
+    if (s_last_published_state.backwash_valid == current_state->backwash_valid &&
+        s_last_published_state.backwash_active == current_state->backwash_active) {
+        return;  // No change, skip publish
+    }
+
+    // Publish discovery once the chlorinator has been heard
+    if (current_state->backwash_valid && !s_discovery_published.backwash) {
+        mqtt_publish_backwash_discovery_single();
+        s_discovery_published.backwash = true;
+    }
+
+    char device_id[32];
+    mqtt_get_device_id(device_id, sizeof(device_id));
+
+    char topic[128];
+    snprintf(topic, sizeof(topic), "pool/%s/backwash/state", device_id);
+
+    const char *payload = current_state->backwash_active ? "ON" : "OFF";
+    mqtt_publish(topic, payload, 0, true);
+
+    s_last_published_state.backwash_active = current_state->backwash_active;
+    s_last_published_state.backwash_valid = current_state->backwash_valid;
+
+    ESP_LOGI(TAG, "Published Safety Backwash: %s", payload);
 }
 
 // ======================================================

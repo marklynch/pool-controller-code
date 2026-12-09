@@ -1106,6 +1106,13 @@ static esp_err_t status_get_handler(httpd_req_t *req)
         cJSON_AddNullToObject(root, "service_mode");
     }
 
+    // VX 11S v3 chlorinator Safety Backwash (CMD 0x1C)
+    if (state.backwash_valid) {
+        cJSON_AddBoolToObject(root, "backwash", state.backwash_active);
+    } else {
+        cJSON_AddNullToObject(root, "backwash");
+    }
+
     // Channels (excludes heater and light-zone channels — those appear in their own sections)
     cJSON *channels = cJSON_CreateArray();
     for (int i = 0; i < MAX_CHANNELS; i++) {
