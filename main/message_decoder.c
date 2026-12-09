@@ -53,42 +53,7 @@ static inline void record_undocumented(const uint8_t *data, int len)
 }
 
 // ======================================================
-// Helper function for pattern matching
-// ======================================================
-
-/**
- * Match data against a hex string pattern (e.g. "02 00 50 FF FF")
- * Returns true if data matches pattern
- */
-static bool match_pattern(const uint8_t *data, int data_len, const char *pattern)
-{
-    int data_idx = 0;
-    const char *p = pattern;
-
-    while (*p && data_idx < data_len) {
-        // Skip whitespace
-        while (*p == ' ' || *p == '\t') p++;
-        if (!*p) break;
-
-        // Parse two hex digits
-        if (!*p || !*(p + 1)) return false;  // Need 2 hex digits
-
-        char hex[3] = {p[0], p[1], 0};
-        unsigned long expected = strtoul(hex, NULL, 16);
-
-        if (data[data_idx] != (uint8_t)expected) {
-            return false;
-        }
-
-        data_idx++;
-        p += 2;
-    }
-
-    return true;  // All pattern bytes matched
-}
-
-// ======================================================
-// Message type patterns (as hex strings for readability)
+// Dispatch notes
 // ======================================================
 
 // Device status (CMD 0x12) is dispatched on the CMD byte in dispatch_message()
@@ -99,30 +64,16 @@ static bool match_pattern(const uint8_t *data, int data_len, const char *pattern
 // dispatch_message() — see PROTOCOL.md command `0x38`. Routing is by
 // (reg_id, slot) via REGISTER_HANDLERS, independent of the source device.
 
-// Message type patterns (messages start with 0x02, end with 0x03)
-// 50 Main Controller (Connect 10)
-static const char *MSG_TYPE_TEMP_SETTING =          "02 00 50 FF FF 80 00 17 10 F7";
+// Temperature settings (CMD 0x17) are dispatched on the CMD byte and routed
+// by source address in handle_temp_settings() — the Touchscreen and the heater
+// devices send different layouts with different meanings. See PROTOCOL.md
+// command `0x17`.
 
 // Water temperature reading (CMD 0x16) is dispatched source-agnostically in
 // dispatch_message() — see PROTOCOL.md command `0x16`. Observed from the
 // Connect 8/10 Controller (0x0062, LEN 0x0E, 2-byte payload temp1+temp2),
 // and the heater devices — Genus 0x0070, Viron 0x0071, HiNRG 0x0072 and
 // ICI 0x0074 (LEN 0x0D, 1-byte payload temp1 only).
-
-// 70 Genus Heater (Active i25 Evo)
-static const char *MSG_TYPE_GENUS_HEATER_TEMP_SETTING = "02 00 70 FF FF 80 00 17 0E 15";
-
-// 71 AstralPool Viron Gas Heater
-// CMD 0x16 (temperature reading) is handled by the source-agnostic handler above.
-static const char *MSG_TYPE_VIRON_HEATER_TEMP_SETTING = "02 00 71 FF FF 80 00 17 0E 16";
-
-// 72 AstralPool HiNRG Gas Heater
-// CMD 0x16 (temperature reading) is handled by the source-agnostic handler above.
-static const char *MSG_TYPE_HINRG_HEATER_TEMP_SETTING = "02 00 72 FF FF 80 00 17 0E 17";
-
-// 74 AstralPool ICI Gas Heater (Astral/Fluidra ICI 400B NG)
-// CMD 0x16 (temperature reading) is handled by the source-agnostic handler above.
-static const char *MSG_TYPE_ICI_HEATER_TEMP_SETTING = "02 00 74 FF FF 80 00 17 0E 19";
 
 // Chlorinator setpoints (CMD 0x1D) and readings (CMD 0x1F) are dispatched
 // source-agnostically in dispatch_message() — see PROTOCOL.md commands `0x1D`
@@ -1849,8 +1800,7 @@ static bool handle_heater(
 }
 
 /**
- * Handler: Temperature setting message — Touchscreen (0x0050) broadcast.
- * Pattern: "02 00 50 FF FF 80 00 17 10 F7"
+ * Handler: Temperature settings (CMD 0x17) — Touchscreen (0x0050) broadcast.
  *
  * This is the controller's own setpoint broadcast (carries real °C and °F for
  * both circuits). Routed to Heater 1 (heaters[0]) — the primary heater whose
@@ -4583,8 +4533,8 @@ static bool handle_pump_speed(
 }
 
 /**
- * Handler: Pump speed command (Controller -> Pump)
- * Pattern: "02 00 50 00 A0 80 00 18 0D 97" or "02 00 84 00 A0 80 00 18 0D CB"
+ * Handler: Pump speed command (CMD 0x18) — Touchscreen (0x0050) or Viron
+ * Chlorinator (0x0084) to the pump (0x00A0).
  *
  * Master speed preset command sent from the controller to the pump.
  * Mapping: 0x00=LOW, 0x01=MED, 0x02=HIGH.
@@ -4846,6 +4796,40 @@ static bool handle_device_status(
         default:
             return handle_unknown(data, len, payload, payload_len, addr_info, ctx);
     }
+}
+
+// Source addresses for routing CMD 0x17. Heater devices sit in 0x0070-0x007E
+// (Genus 0x0070, Viron 0x0071, HiNRG 0x0072, ICI 0x0074); 0x007F is the
+// All Heaters address, which no device sends from.
+#define TEMP_SETTINGS_SRC_TOUCHSCREEN  0x0050
+#define HEATER_ADDR_FIRST              0x0070
+#define HEATER_ADDR_LAST               0x007E
+
+/**
+ * Router: Temperature settings (CMD 0x17)
+ *
+ * The Touchscreen broadcasts the controller's Heater 1 setpoints (°C and °F);
+ * a heater device broadcasts its own setpoints (°C only), which name no heater
+ * slot. The two mean different things, so the handler is chosen by source
+ * address rather than by payload length. Any heater in the heater address
+ * range is routed to the heater handler; other sources fall through to
+ * handle_unknown.
+ */
+static bool handle_temp_settings(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    uint16_t src = ((uint16_t)data[1] << 8) | data[2];
+
+    if (src == TEMP_SETTINGS_SRC_TOUCHSCREEN) {
+        return handle_temp_setting(data, len, payload, payload_len, addr_info, ctx);
+    }
+    if (src >= HEATER_ADDR_FIRST && src <= HEATER_ADDR_LAST) {
+        return handle_heater_temp_setting(data, len, payload, payload_len, addr_info, ctx);
+    }
+    return handle_unknown(data, len, payload, payload_len, addr_info, ctx);
 }
 
 static bool dispatch_message(
@@ -5158,17 +5142,10 @@ static bool dispatch_message(
         return handle_heater_toggle_cmd(data, len, payload, payload_len, addr_info, ctx);
     }
 
-    // Temperature messages
-    if (match_pattern(data, len, MSG_TYPE_TEMP_SETTING)) {
-        return handle_temp_setting(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Heater temperature setting messages
-    if (match_pattern(data, len, MSG_TYPE_GENUS_HEATER_TEMP_SETTING) ||
-        match_pattern(data, len, MSG_TYPE_VIRON_HEATER_TEMP_SETTING) ||
-        match_pattern(data, len, MSG_TYPE_HINRG_HEATER_TEMP_SETTING) || 
-        match_pattern(data, len, MSG_TYPE_ICI_HEATER_TEMP_SETTING)) {
-        return handle_heater_temp_setting(data, len, payload, payload_len, addr_info, ctx);
+    // Temperature settings (CMD 0x17) — routed by source address, since the
+    // Touchscreen and the heaters send different layouts with different meanings
+    if (cmd == 0x17) {
+        return handle_temp_settings(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // No handler matched - log as unknown
