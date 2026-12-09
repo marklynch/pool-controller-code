@@ -287,8 +287,6 @@ Status markers in section titles: ✅ = fully decoded (every byte's meaning is k
 
 Single-byte broadcast emitted by the Touchscreen (`0x0050`) immediately after a mode or favourite activation, ahead of the corresponding mode, active-channel, and channel-status broadcasts that announce the resulting state.
 
-**Pattern:** `02 00 50 FF FF 80 00 05 0D E2`
-
 **Example:**
 
 ```
@@ -303,7 +301,7 @@ Single-byte broadcast emitted by the Touchscreen (`0x0050`) immediately after a 
 
 **Notes:**
 
-- Decoded in code by `handle_touchscreen_unknown3` — log-only, no `pool_state` update. Any byte-10 value other than `0x00`/`0x01` is recorded as an "undocumented" entry on the Unknown Messages page.
+- Decoded in code by `handle_touchscreen_activation_ack` — log-only, no `pool_state` update. Any byte-10 value other than `0x00`/`0x01` is recorded as an "undocumented" entry on the Unknown Messages page.
 - Triggered by [0x2A Favourite Control Command](#0x2a--favourite-control-command-); see that section for the full activation sequence.
 - Status ⚠️ because the meaning of the constants `0x00` and `0x01` is unconfirmed — it could be a fixed "ack" sentinel or a single-value-observed flags field.
 
@@ -312,8 +310,6 @@ Single-byte broadcast emitted by the Touchscreen (`0x0050`) immediately after a 
 ### 0x06 — Lighting Zone Configuration ✅
 
 Indicates which lighting zones are installed and their current on/off state. Broadcast by the Touchscreen (`0x0050`).
-
-**Pattern:** `02 00 50 FF FF 80 00 06 0E E4`
 
 **Example:**
 
@@ -338,8 +334,6 @@ Indicates which lighting zones are installed and their current on/off state. Bro
 ### 0x07 — Lighting Zone Color Broadcast ⚠️
 
 Reports a lighting zone's current color — the CMD companion to [0x06 Lighting Zone Configuration](#0x06--lighting-zone-configuration-), with the same frame shape. Broadcast by the Touchscreen (`0x0050`), but only for multicolor-capable zones (those with the [Light Zone Multicolor register](#appendix-a-register-dispatch-table) `0xA0`+/slot `0x01` set to `0x01`); zones without multicolor never emit this CMD even though their Light Zone Color register still broadcasts a static value.
-
-**Pattern:** `02 00 50 FF FF 80 00 07 0E E5`
 
 **Example:**
 
@@ -366,8 +360,6 @@ Reports a lighting zone's current color — the CMD companion to [0x06 Lighting 
 ### 0x0A — Firmware Version ✅
 
 Firmware-version announcement (`{major, minor}` payload) broadcast by multiple devices on the bus. CMD byte (`0x0A`) and payload layout are identical across every observed source — the source address selects which device is announcing its firmware. Dispatched in code by a single source-agnostic handler.
-
-**Pattern:** `02 <SRC_HI> <SRC_LO> FF FF 80 00 0A 0E <HDR_CK>`
 
 A broadcast frame with data and LENGTH `0x0E`: 14 bytes in total, carrying a 2-byte payload. Every sender uses the same header apart from its own source address in bytes 1–2. The header checksum (byte 9) changes with the source, and works out to `(0x98 + SRC_HI + SRC_LO) & 0xFF`, because the fixed header bytes sum to `0x98`. The table below gives each source's full header.
 
@@ -414,8 +406,6 @@ A broadcast frame with data and LENGTH `0x0E`: 14 bytes in total, carrying a 2-b
 ### 0x0B — Channel Status ✅
 
 Detailed status for all configured channels. Broadcast by the Touchscreen (`0x0050`).
-
-**Pattern:** `02 00 50 FF FF 80 00 0B 25 00`
 
 **Example:**
 
@@ -481,8 +471,6 @@ States `0x03`–`0x05` are used by channels driving a multi-speed pump (e.g. a F
 
 Reports which channels are currently active. Unicast from the Touchscreen (`0x0050`) to Internal Channels (`0x006F`).
 
-**Pattern:** `02 00 50 00 6F 80 00 0D 0D 5B`
-
 **Example:**
 
 ```
@@ -517,8 +505,6 @@ This sets the internal channel status of the Touchscreen (it broadcasts this via
 It does **not** control every channel: lights and the blower ignore it entirely (see below). 
 
 The Touchscreen does not check that the source address belongs to a chlorinator it has actually seen on the bus, or even that it belongs to a known chlorinator: it has been confirmed working as `0x0084` on a bus where no such device exists, as `0x0081` on a system where that device does exist, and as `0xAC1D`, the Pool Controller ESP32's own recognised device address (see [Device Addresses](#device-addresses)), on Touchscreen firmware 2.8.
-
-**Pattern:** `02 00 84 00 50 80 00 0F 0E 73` 
 
 **Data Fields:**
 
@@ -615,11 +601,6 @@ The Connect 10 has a dedicated Cleaning button, and pressing it sends `0x0F` to 
 
 Cycles a channel through its available states (Auto → On → Off, or On → Off depending on channel type). Sent by the Internet Gateway (`0x00F0`) for remote toggles, and broadcast by the Connect 10 controller (`0x0062`) when a channel button is pressed on the controller itself. The payload is identical from either source — a single channel-index byte.
 
-**Patterns:**
-
-- Gateway: `02 00 F0 FF FF 80 00 10 0D 8D`
-- Connect 10 controller: `02 00 62 FF FF 80 00 10 0D FF`
-
 **Examples (Gateway-sourced):**
 
 | Channel                    | Index | Command                                   | States        |
@@ -697,8 +678,6 @@ Index `N` is channel `N+1` (`0x00`–`0x07` = Channels 1–8). Channel functions
 
 Sent by the RolaChem (`0x0090`) to the Touchscreen when its Manual On / Off / Auto pump setting is changed on the RolaChem's own screen. The Touchscreen steps the Filter channel to its next state, as a [0x10 Channel Toggle](#0x10--channel-toggle-command-) for that channel would. Unlike `0x10` it is unicast to `0x0050`, not broadcast. No handler in `message_decoder.c`; it is logged as an unhandled CMD.
 
-**Pattern:** `02 00 90 00 50 80 00 11 0D 80`
-
 **Example:**
 
 ```
@@ -753,8 +732,6 @@ Status broadcast emitted by multiple devices, each sending its own alongside its
 
 The Touchscreen's own device status. Like the other devices in this family, it is sent alongside the device's [0x0A](#0x0a--firmware-version-) firmware version: ~120 ms after the Touchscreen's `0x0A`, at the head of its status sequence (`0x0A` → `0x12` → `0x05` → `0x06` → … → `0x0D` → `0x0B`), about every 60 s and in change bursts.
 
-**Pattern:** `02 00 50 FF FF 80 00 12 0E F0`
-
 **Example:**
 
 ```
@@ -787,8 +764,6 @@ On ninkasi and skymuster the value moves between `0x01` and `0x09` with the Filt
 #### Connect 10 Controller (`0x0062`) ⚠️
 
 Broadcast by the main controller (`0x0062`) reporting the inbuilt heater's on/off state and the controller's service mode.
-
-**Pattern:** `02 00 62 FF FF 80 00 12 0F 03`
 
 **Examples:**
 
@@ -826,8 +801,6 @@ Broadcast by the main controller (`0x0062`) reporting the inbuilt heater's on/of
 
 Status broadcast from the Active i25 Evo (Genus) heat pump. Same LENGTH and payload shape as the gas heaters below — byte 11 is the only varying byte, and the data checksum (byte 14) equals it — and bits 0 (Heater On) and 1 (Pressure / Flow) carry the same meaning. The upper status bits do **not** follow the gas-heater table: a heat pump has no gas valve or flame, and the observed values suggest bit 4 plays a different role here (see below).
 
-**Pattern:** `02 00 70 FF FF 80 00 12 10 12`
-
 **Examples:**
 
 ```
@@ -864,12 +837,6 @@ Status broadcast from the Active i25 Evo (Genus) heat pump. Same LENGTH and payl
 ---
 
 #### Gas Heaters: Viron (`0x0071`), HiNRG (`0x0072`) & ICI (`0x0074`) ✅
-
-**Patterns:**
-
-- Viron Gas Heater (`0x0071`): `02 00 71 FF FF 80 00 12 10 13`
-- HiNRG Gas Heater (`0x0072`): `02 00 72 FF FF 80 00 12 10 14`
-- ICI Gas Heater (`0x0074`): `02 00 74 FF FF 80 00 12 10 16`
 
 All three send the same four-byte payload; only the source address (and so the header checksum) differs. The examples below are from the ICI Gas Heater (`0x0074`).
 
@@ -935,8 +902,6 @@ Payload[1] is the only byte that varies; bytes 10, 12, and 13 are always `0x00`.
 
 Broadcast by the VX 11S v3 on the same ~60-second cycle as its CMD `0x1D` chlorine output level message. The single payload byte is always `0x00` in all observed captures (normal operation), so the frame always ends `00 00 03`. Meaning unknown — may carry status or warning flags.
 
-**Pattern:** `02 00 81 FF FF 80 00 12 0D 20`
-
 **Example:**
 
 ```
@@ -958,11 +923,6 @@ Handler: `handle_vx11s_status` — log-only, no state update (meaning unknown); 
 #### Chlorinator (`0x0084` Viron / `0x0090` RolaChem) ⚠️
 
 Carries a 1-byte status whose meaning is unknown. Both chlorinator address variants (mutually exclusive; see [Device Addresses](#device-addresses)) emit this with the same structure — the header checksum differs (`0x23` vs `0x2F`) purely because the source byte changes.
-
-**Patterns:**
-
-- Variant A (`0x0090` RolaChem): `02 00 90 FF FF 80 00 12 0D 2F`
-- Variant B (`0x0084` Viron): `02 00 84 FF FF 80 00 12 0D 23`
 
 **Examples:**
 
@@ -1002,8 +962,6 @@ On the RolaChem the value moved from `0x01` to `0x00` in the burst headed by a [
 
 Firmware version broadcast by the Internet Gateway on startup. One byte longer than the other variants because it carries an embedded data-level checksum in addition to the standard frame checksum.
 
-**Pattern:** `02 00 F0 FF FF 80 00 12 0F 91`
-
 **Example:**
 
 ```
@@ -1034,12 +992,6 @@ Carries redundant firmware-version information already announced by [0x0A](#0x0a
 ### 0x13 — Chlorinator Change Notice ⚠️
 
 A [frame with no data](#frame-types) broadcast by a chlorinator. From the RolaChem (`0x0090`) it heads an off-cycle burst sent when a setup change is saved at the RolaChem's own screen, and the Touchscreen answers that burst. Also seen from the VX 11S v3 (`0x0081`) and Viron (`0x0084`), next to their [0x12](#0x12--device-status-️) status. No handler in `message_decoder.c`; it is logged as an unhandled CMD.
-
-**Patterns:**
-
-- RolaChem (`0x0090`): `02 00 90 FF FF 00 00 13 0B AE 03`
-- VX 11S v3 Salt Chlorinator (`0x0081`): `02 00 81 FF FF 00 00 13 0B 9F 03`
-- Viron Chlorinator (`0x0084`): `02 00 84 FF FF 00 00 13 0B A2 03`
 
 **Example:**
 
@@ -1078,8 +1030,6 @@ A [frame with no data](#frame-types) broadcast by a chlorinator. From the RolaCh
 ### 0x14 — Mode (Spa/Pool) ✅
 
 Reports the current operating mode — pool or spa. Broadcast by the Touchscreen (`0x0050`).
-
-**Pattern:** `02 00 50 FF FF 80 00 14 0D F1`
 
 **Examples:**
 
@@ -1128,13 +1078,6 @@ Switches the operating mode to the other one, Pool to Spa or Spa to Pool. It nam
 
 Broadcast by the Connect 10 (`0x0062`) when its Pool/Spa button is pressed, by the RolaChem (`0x0090`) when Pool/Spa is switched at its own screen, and by the ICI Gas Heater (`0x0074`) to put the system in the mode it needs. Two switches at the RolaChem, 10 s apart, took the Touchscreen Pool → Spa → Pool (see `test/samples/rolachem_controls.txt`). Sent from `0xAC1D`, two toggles 10 s apart switched Pool → Spa → Pool (see `test/samples/heater_commands.txt`). It carries no payload, so it cannot name a mode: the same bytes switched Pool → Spa and Spa → Pool.
 
-**Patterns:**
-
-- Connect 10: `02 00 62 FF FF 00 00 15 0B 82`
-- RolaChem: `02 00 90 FF FF 00 00 15 0B B0`
-- ICI Gas Heater: `02 00 74 FF FF 00 00 15 0B 94`
-- Our firmware: `02 AC 1D FF FF 00 00 15 0B E9`
-
 **Example:**
 
 ```
@@ -1159,11 +1102,6 @@ Broadcast by the Connect 10 (`0x0062`) when its Pool/Spa button is pressed, by t
 Not seen in normal bus traffic: known only from injection, first as the Touchscreen address (`0x0050`), later from `0xAC1D`. The Touchscreen ignores the byte and toggles the mode, just as with the form without payload.
 
 This form was long taken to set the mode, because early tests always sent the other mode's value (in the `0x14` encoding, `0x00` = Spa, `0x01` = Pool), where a toggle and a set look the same. Sent from `0xAC1D`, a byte naming the mode already current switched to the other mode too, as did `0x02`, `0x7F` and `0xFF`, each sent twice in a row (see `test/samples/mode_toggle.txt`). What the byte was meant to carry, if anything, is unknown.
-
-**Patterns:**
-
-- As `0x0050`: `02 00 50 FF FF 80 00 15 0D F2`
-- As `0xAC1D`: `02 AC 1D FF FF 80 00 15 0D 6B`
 
 **Example:**
 
@@ -1202,8 +1140,6 @@ All variants are handled by the unified `handle_temp_reading()`, which selects t
 
 #### Connect 10 Controller (`0x0062`) ✅
 
-**Pattern:** `02 00 62 FF FF 80 00 16 0E 06`
-
 **Example:**
 
 ```
@@ -1225,13 +1161,6 @@ The touchscreen mirrors this reading into register `0x30`/slot `0x01` (same 2-by
 #### Genus Heater (`0x0070`) / Viron Gas Heater (`0x0071`) / HiNRG Gas Heater (`0x0072`) / ICI Gas Heater (`0x0074`) ✅
 
 When an Active i25 Evo (Genus), Viron Gas Heater, HiNRG Gas Heater or ICI Gas Heater is fitted it broadcasts its own current water-temperature reading on the same CMD but with a shorter LENGTH (`0x0D`) and only one data byte.
-
-**Patterns:**
-
-- Genus Heater (`0x0070`): `02 00 70 FF FF 80 00 16 0D 13`
-- Viron Gas Heater (`0x0071`): `02 00 71 FF FF 80 00 16 0D 14`
-- HiNRG Gas Heater (`0x0072`): `02 00 72 FF FF 80 00 16 0D 15`
-- ICI Gas Heater (`0x0074`): `02 00 74 FF FF 80 00 16 0D 17`
 
 **Example:**
 
@@ -1272,8 +1201,6 @@ The same setpoints are also broadcast individually via the register system — s
 
 #### Touchscreen (`0x0050`) ✅
 
-**Pattern:** `02 00 50 FF FF 80 00 17 10 F7`
-
 **Example:**
 
 ```
@@ -1299,13 +1226,6 @@ Temperature scale (Celsius vs Fahrenheit) is set by [0x26 Configuration](#0x26--
 #### Genus Heater (`0x0070`) / Viron Gas Heater (`0x0071`) / HiNRG Gas Heater (`0x0072`) / ICI Gas Heater (`0x0074`) ✅
 
 When an Active i25 Evo (Genus), Viron Gas Heater, HiNRG Gas Heater or ICI Gas Heater is fitted it broadcasts its own setpoints using the same CMD but a shorter LENGTH and a different payload — both heater setpoints in a single frame, °C only.
-
-**Patterns:**
-
-- Genus Heater (`0x0070`): `02 00 70 FF FF 80 00 17 0E 15`
-- Viron Gas Heater (`0x0071`): `02 00 71 FF FF 80 00 17 0E 16`
-- HiNRG Gas Heater (`0x0072`): `02 00 72 FF FF 80 00 17 0E 17`
-- ICI Gas Heater (`0x0074`): `02 00 74 FF FF 80 00 17 0E 19`
 
 **Example:**
 
@@ -1336,8 +1256,6 @@ A heater not plumbed to both circuits reports `0x0A` (10°C) for the unused circ
 
 The controller also broadcasts pool and spa setpoints as individual register messages (one per message, Celsius only) using CMD `0x38` — see [0x38 Register Data](#0x38--register-data-️) and [Appendix A](#appendix-a-register-dispatch-table) for the full register dispatch system.
 
-**Pattern:** `02 00 50 FF FF 80 00 38 0F 17`
-
 **Examples:**
 
 ```
@@ -1357,11 +1275,6 @@ The Touchscreen is not always the source: on some installs the heater device ans
 Inter-device unicast sent by the controller (Touchscreen `0x0050` or Viron Chlorinator `0x0084`) to the Viron XT Pump (`0x00A0`) to set the pump speed. The controller sends this periodically (approx. every 60 seconds) and whenever the speed needs to change (e.g., due to timers or manual mode changes).
 
 It is only sent to control the pump when its channel is active/on - this command cannnot be used to turn a pump channel on or off. 
-
-**Patterns:**
-
-- Touchscreen: `02 00 50 00 A0 80 00 18 0D 97`
-- Chlorinator: `02 00 84 00 A0 80 00 18 0D CB`
 
 **Examples:**
 ```
@@ -1395,8 +1308,6 @@ It is only sent to control the pump when its channel is active/on - this command
 
 Command from the Internet Gateway (`0x00F0`) to set the pool or spa temperature setpoint. The temperature byte is repeated twice within the payload.
 
-**Pattern:** `02 00 F0 FF FF 80 00 19 0F 98`
-
 **Examples:**
 
 ```
@@ -1427,8 +1338,6 @@ Command from the Internet Gateway (`0x00F0`) to set the pool or spa temperature 
 
 Zero-payload unicast from the Touchscreen (`0x0050`) to All Heaters (`0x007F`) that switches the heater to its other on/off state. The Touchscreen sends it when it switches the heater, including in a mode-change burst when the new mode needs it, followed ~120 ms later by a [0x41 Heater Target State](#0x41--heater-target-state-️). Handled in `message_decoder.c` (`handle_heater_toggle_cmd`) as a log-only message. The heater's own [0x12](#0x12--device-status-️) status reply is what reports the result.
 
-**Pattern:** `02 00 50 00 7F 00 00 1A 0B F6`
-
 **Example:**
 
 ```
@@ -1455,8 +1364,6 @@ Zero-payload unicast from the Touchscreen (`0x0050`) to All Heaters (`0x007F`) t
 ### 0x1B — Pump Button Activity ✅
 
 Broadcast by the Viron XT Pump (`0x00A0`) when one of the three preset speed buttons is pressed on the physical pump panel.
-
-**Pattern:** `02 00 A0 FF FF 80 00 1B 0D 48`
 
 **Example:**
 
@@ -1494,8 +1401,6 @@ Broadcast by the Viron XT Pump (`0x00A0`) when one of the three preset speed but
 ### 0x1C — Chlorinator Safety Backwash ⚠️
 
 Broadcast by the VX 11S v3 Salt Chlorinator (`0x0081`) while a Safety Backwash run, started from its own panel, is in progress.
-
-**Pattern:** `02 00 81 FF FF 80 00 1C 0D 2A`
 
 **Example:**
 
@@ -1544,13 +1449,7 @@ end of run   0x1C 00 in place of 0x1C 01, if the run ends on a cycle;
 
 Setpoint broadcasts from chlorinator devices. The slot byte (byte 10) selects which value the message carries. Three sources are known; slots `0x01` and `0x02` come from the chemistry controllers while slot `0x00` comes from the VX 11S v3 Salt Chlorinator.
 
-**Patterns:**
-
-| Source | Pattern |
-|--------|---------|
-| `0x0090` RolaChem | `02 00 90 FF FF 80 00 1D 0F 3C` |
-| `0x0084` Viron    | `02 00 84 FF FF 80 00 1D 0F 30` |
-| `0x0081` VX 11S v3 | `02 00 81 FF FF 80 00 1D 0F 2D` |
+**Sources:** `0x0090` RolaChem, `0x0084` Viron, `0x0081` VX 11S v3.
 
 **Slot variants:**
 
@@ -1626,8 +1525,6 @@ Chlorine output level, slot `0x00`.
 
 Asks the chlorinator to change its pH or ORP setpoint. Broadcast by the Touchscreen (`0x0050`) when a chlorinator setpoint is changed on its screen, and accepted from `0xAC1D` as well. The payload has the same shape as [0x1D Setpoint](#0x1d--chlorinator-setpoint-️), which is the chlorinator's confirmation of the value it now holds.
 
-**Pattern:** `02 00 50 FF FF 80 00 1E 0F FD` (Touchscreen), `02 AC 1D FF FF 80 00 1E 0F 76` (our firmware)
-
 **Slot variants:**
 
 | Slot | Meaning | Value units |
@@ -1673,8 +1570,6 @@ Asks the chlorinator to change its pH or ORP setpoint. Broadcast by the Touchscr
 
 Current pH or ORP reading from the RolaChem chlorinator's sensors (`0x0090`). The slot byte (byte 10) selects which value the message carries — same shape as [0x1D Setpoint](#0x1d--chlorinator-setpoint-️).
 
-**Pattern:** `02 00 90 FF FF 80 00 1F 0F 3E`
-
 **Slot variants:**
 
 | Slot | Meaning      | Value units                                       |
@@ -1708,8 +1603,6 @@ Current pH or ORP reading from the RolaChem chlorinator's sensors (`0x0090`). Th
 ### 0x25 — Valve Sync ✅
 
 Unicast from the Touchscreen (`0x0050`) to Internal Channels (`0x006F`) carrying the overall valve-active bitmask. Emitted as part of the Touchscreen's status cycle, but only once a valve zone is configured. The valve counterpart of [0x0D Active Channels Bitmask](#0x0d--active-channels-bitmask-), just as `0x27` is of [0x0B Channel Status](#0x0b--channel-status-). Handled by `handle_valve_sync` (log-only).
-
-**Pattern:** `02 00 50 00 6F 80 00 25 0D 73`
 
 **Examples:**
 
@@ -1747,8 +1640,6 @@ Unicast from the Touchscreen (`0x0050`) to Internal Channels (`0x006F`) carrying
 ### 0x26 — Configuration ⚠️
 
 Broadcast from the Touchscreen (`0x0050`) carrying system configuration including temperature scale, heater type, and current heater on/off state.
-
-**Pattern:** `02 00 50 FF FF 80 00 26 0E 04`
 
 **Example (Celsius):**
 
@@ -1895,8 +1786,6 @@ The count does not track the number of *configured* valves. Configuring a single
 
 Sent by the Internet Gateway (`0x00F0`) to set a valve to a specific state directly. Unlike the [Channel Toggle Command (0x10)](#0x10--channel-toggle-command-) which cycles through states, this sets the target state explicitly. No handler in `message_decoder.c` — documented only.
 
-**Pattern:** `02 00 F0 FF FF 80 00 28 0E A6`
-
 **Examples:**
 
 | Command      | Full message                                |
@@ -1926,8 +1815,6 @@ Sent by the Internet Gateway (`0x00F0`) to set a valve to a specific state direc
 
 Broadcast by the Connect 10 (`0x0062`) when one of its Valve buttons is pressed. It is the valve counterpart of the [0x10 Channel Toggle](#0x10--channel-toggle-command-) the controller sends for its channel buttons: one byte naming which valve.
 
-**Pattern:** `02 00 62 FF FF 80 00 29 0D 18`
-
 **Examples:**
 
 ```
@@ -1954,8 +1841,6 @@ Broadcast by the Connect 10 (`0x0062`) when one of its Valve buttons is pressed.
 ### 0x2A — Favourite Control Command ✅
 
 Command sent to the Touchscreen (`0x0050`) to activate a favourite — the Pool and Spa built-ins, a stored user Favourite preset, All Off, or All Auto. A single data byte encodes the favourite value. Sent by the Internet Gateway (`0x00F0`) for remote activations, and by the Connect 10 Controller (`0x0062`) for activations made at the controller itself.
-
-**Pattern:** `02 00 F0 00 50 80 00 2A 0D F9` (Gateway) or `02 00 62 00 50 80 00 2A 0D 6B` (Controller)
 
 **Examples:**
 
@@ -2013,8 +1898,6 @@ The Connect 10's Auto button sends All Auto (`0x81`). When the controller is in 
 
 Unicast message sent by the Connect 10 Controller (`0x0062`) directly to the Touchscreen (`0x0050`). Purpose is unknown.
 
-**Pattern:** `02 00 62 00 50 80 00 2B 0E 6D`
-
 **Example:**
 
 ```
@@ -2043,8 +1926,6 @@ configuration flags and further not-yet-decoded fields. Whether the Solar
 pump is running is reported by the Connect 10's CMD `0x12`, byte 11 bit 2. Like
 [0x2D](#0x2d--solar-setpoint-broadcast-), it only appears on systems where the
 solar configuration has been touched.
-
-**Pattern:** `02 00 50 FF FF 80 00 2C 12 0E`
 
 **Examples:**
 
@@ -2095,8 +1976,6 @@ solar configuration has been touched.
 
 Broadcast from the Touchscreen (`0x0050`) when the solar temperature setpoint is changed, carrying the setpoint as a single byte. The same value lives in the [Solar Setpoint register](#appendix-a-register-dispatch-table) (`0x3A`/slot `0x01`), which the Gateway polls — this CMD is the push notification of a change, mirroring how the heater setpoints have both register and dedicated-CMD representations.
 
-**Pattern:** `02 00 50 FF FF 80 00 2D 0D 0A`
-
 **Example:**
 
 ```
@@ -2126,8 +2005,6 @@ Second water-temperature reading broadcast by the Connect 10 Controller (`0x0062
 
 Confirmed by paired captures: across 3,862 pairs, a connected `0x31` byte always equals the `0x16` byte in the same broadcast cycle, and whenever a `0x31` byte reads as not connected, the `0x16` byte reads `0x00`. Neither changes when the display scale is switched to Fahrenheit — both are always °C.
 
-**Pattern:** `02 00 62 FF FF 80 00 31 0E 21`
-
 **Example:**
 
 ```
@@ -2153,8 +2030,6 @@ Confirmed by paired captures: across 3,862 pairs, a connected `0x31` byte always
 ### 0x36 — Internet Gateway Info Request ✅
 
 Sent by the Touchscreen (`0x0050`) directly to the Internet Gateway (`0x00F0`) from the Touchscreen's Gateway pages. Byte 10 selects the item. Items `0x01`, `0x02` and `0x04` ask for one item of gateway information, and the Gateway answers with the [0x37](#0x37--internet-gateway-info-️) variant whose byte 10 is the same value. The reply is broadcast, not addressed back to the Touchscreen, and usually arrives 0.35–0.9 s later. Item `0x03` is a command: it tells the Gateway to reconnect to its server, and gets no reply.
-
-**Pattern:** `02 00 50 00 F0 80 00 36`
 
 **Examples:**
 
@@ -2223,8 +2098,6 @@ Broadcast by the Internet Gateway (`0x00F0`) reporting gateway-level information
 
 Serial number of the internet gateway module.
 
-**Pattern:** `02 00 F0 FF FF 80 00 37 11 B8`
-
 **Example:**
 
 ```
@@ -2245,8 +2118,6 @@ Serial number of the internet gateway module.
 #### Network Config (LEN `0x15`) ⚠️
 
 State, IP address and signal strength of one of the Gateway's network interfaces. This is what the Touchscreen's Network status page shows, one column per interface: Enabled, Initialised, Linked, IP Address and Strength.
-
-**Pattern:** `02 00 F0 FF FF 80 00 37 15 BC`
 
 **Example (WiFi enabled and initialised, not linked, on startup or while reconnecting):**
 
@@ -2293,8 +2164,6 @@ State, IP address and signal strength of one of the Gateway's network interfaces
 
 Status of the gateway's internet connection.
 
-**Pattern:** `02 00 F0 FF FF 80 00 37 0F B6`
-
 **Example (Communicating with server):**
 
 ```
@@ -2332,8 +2201,6 @@ Status of the gateway's internet connection.
 
 The Gateway's firmware version, the same value it broadcasts in [0x0A](#0x0a--firmware-version-) and [0x12](#0x12--device-status-️). Only seen in reply to a [0x36](#0x36--internet-gateway-info-request-) request for item `0x05`. It has the same LENGTH (`0x0F`) and header checksum as [Communications Status](#communications-status-len-0x0f-️), so it can only be told apart by byte 10.
 
-**Pattern:** `02 00 F0 FF FF 80 00 37 0F B6 05`
-
 **Example:**
 
 ```
@@ -2357,8 +2224,6 @@ The Gateway's firmware version, the same value it broadcasts in [0x0A](#0x0a--fi
 The controller uses a unified register-based system for configuration and state. Usually broadcast by the Touchscreen (`0x0050`), whose register messages share the base pattern `02 00 50 FF FF 80 00 38` — only the register ID, slot, and data payload vary. **The Touchscreen is not the only responder**: the Genus (`0x0070`), HiNRG (`0x0072`) and ICI (`0x0074`) heaters have been observed answering Heater 1 registers themselves (see [Non-Touchscreen Responders](#non-touchscreen-responders-️) below), so the source address varies while the payload layout does not.
 
 > See [Appendix A](#appendix-a-register-dispatch-table) for the full register dispatch table, examples by register type, register ID mappings, and the firmware dispatch implementation.
-
-**Pattern:** `02 00 50 FF FF 80 00 38`
 
 **Frame Layout:**
 
@@ -2451,8 +2316,6 @@ It also answers the Heater Water Temperature register, in slot `0x01`:
 
 Timer schedule configuration. Each timer has a start time, stop time, and a days-of-week bitmask. Up to 16 timers are supported (registers `0x08`–`0x17`).
 
-**Pattern:** `02 00 50 FF FF 80 00 38 13 1B` (LENGTH=0x13=19 bytes, HEADER_CHECKSUM=0x1B)
-
 **Examples:**
 
 ```
@@ -2511,8 +2374,6 @@ Timer schedule configuration. Each timer has a start time, stop time, and a days
 
 Assigns human-readable names to channels, lighting zones, and valves as null-terminated ASCII strings.
 
-**Pattern:** `02 00 50 FF FF 80 00 38 1A 22` (LENGTH=0x1A=26, for longer names) or `38 16 1E` (LENGTH=0x16=22, for shorter names / valve labels)
-
 **Example (Channel Name):**
 
 ```
@@ -2558,8 +2419,6 @@ Assigns human-readable names to channels, lighting zones, and valves as null-ter
 
 Sent to poll a single controller register; the Touchscreen (`0x0050`) usually replies with the matching [0x38 Register Data](#0x38--register-data-️) response — though it is not always the responder, and the Genus (`0x0070`), HiNRG (`0x0072`) and ICI (`0x0074`) heaters have been observed answering for their own registers (see [Non-Touchscreen Responders](#non-touchscreen-responders-️)). Primarily emitted by the Internet Gateway (`0x00F0`), but the Genus Heater (`0x0070`) has also been observed sending the same `{reg_id, slot_id}` request — the decoder handles CMD `0x39` source-agnostically.
 
-**Pattern:** `02 00 F0 FF FF 80 00 39 0E B7`
-
 **Example (Request for register 0x88):**
 
 ```
@@ -2592,12 +2451,6 @@ Sent to poll a single controller register; the Touchscreen (`0x0050`) usually re
 ### 0x3A — Register Write / Control ✅
 
 Writes a single controller register. This is the write counterpart to the [0x39 Register Read Request](#0x39--register-read-request-) and is used to actuate equipment that exposes its state via a register (light zones, heater, heater setpoints). Sent by the Internet Gateway (`0x00F0`) for remote control, and by the Viron Chlorinator (`0x0084`), whose own app issues the same writes (light zone state and color observed). The payload is identical from either source; the target equipment is identified by `(register, slot)` exactly as in the `0x38` data broadcasts. The Touchscreen (`0x0050`) also uses `0x3A`, addressed directly to the Internet Gateway, to push the Gateway's WiFi credentials (slot `0x07`, see below).
-
-**Patterns:**
-
-- Gateway: `02 00 F0 FF FF 80 00 3A 0F B9`
-- Viron Chlorinator: `02 00 84 FF FF 80 00 3A 0F 4D`
-- Touchscreen → Gateway (WiFi config): `02 00 50 00 F0 80 00 3A` — length and header checksum vary with the string length
 
 | Register   | Slot   | Purpose                | Sub-section                                                 |
 |------------|--------|------------------------|-------------------------------------------------------------|
@@ -2794,10 +2647,6 @@ When the Gateway's WiFi network is changed from the Touchscreen, the Touchscreen
 
 Speed telemetry broadcast by the Viron XT Variable Speed Pump (`0x00A0`). Emitted every ~60 seconds while the pump is running.
 
-**Patterns:**
-- Version 1 (14-byte): `02 00 A0 FF FF 80 00 3B 0E 69`
-- Version 2 (16-byte): `02 00 A0 FF FF 80 00 3B 10 6B`
-
 **Example (V1 14-byte):**
 Observed in pump reporting firmware v1.9.
 
@@ -2848,8 +2697,6 @@ Observed in pump reporting firmware v5.1.
 
 Resynchronizes a light zone's light. Broadcast by the Touchscreen (`0x0050`); observed during light configuration sessions and color operations (one capture shows a zone-1 resync a few seconds before the zone's color-change rebroadcast).
 
-**Pattern:** `02 00 50 FF FF 80 00 3C 0D 19`
-
 **Examples:**
 
 ```
@@ -2877,8 +2724,6 @@ Resynchronizes a light zone's light. Broadcast by the Touchscreen (`0x0050`); ob
 
 Unicast from the Touchscreen (`0x0050`) to All Heaters (`0x007F`), sent ~120 ms after every [0x1A Heater Toggle Command](#0x1a--heater-toggle-command-) the Touchscreen sends, and ~120 ms before the [0x18 Pump Speed Command](#0x18--pump-speed-command-). Byte 10 has always matched the state the accompanying toggle produced, i.e. the state the Touchscreen expects the heater to end up in. What it does is unknown: nothing has been seen acting on it. Handled in `message_decoder.c` (`handle_heater_target_state`) as a log-only message.
 
-**Pattern:** `02 00 50 00 7F 80 00 41 0E A0`
-
 **Examples:**
 
 ```
@@ -2905,8 +2750,6 @@ Unicast from the Touchscreen (`0x0050`) to All Heaters (`0x007F`), sent ~120 ms 
 ### 0xFD — Controller Day/Time/Clock ✅
 
 Current time from the Touchscreen's (`0x0050`) internal clock. Broadcast periodically for device time synchronisation.
-
-**Pattern:** `02 00 50 FF FF 80 00 FD 0F DC`
 
 **Example:**
 
@@ -3345,7 +3188,7 @@ The Connect 10 bus uses:
    ^^^^^  Source: 0x0050 (Touchscreen)
          ^^^^^  Destination: 0xFFFF (Broadcast)
                ^^^^^  Frame type: 80 00 (frame with data)
-                     ^^^^^^^^  Command: Mode message pattern
+                     ^^^^^^^^  Command 0x14 (Mode), length 0x0D, header checksum 0xF1
                               ^^ Data: 0x01 = Pool mode
                                  ^^ Checksum: 0x01 (sum of byte 10)
                                     ^^ End byte

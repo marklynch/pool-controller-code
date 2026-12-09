@@ -32,7 +32,7 @@ I (02:28:10.606) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:28:10.724) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:28:10.726) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:28:10.844) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:28:10.846) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:28:10.846) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:28:10.964) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:28:10.966) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:28:11.084) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -132,7 +132,7 @@ I (02:29:10.617) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:29:10.734) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:29:10.735) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:29:10.854) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:29:10.856) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:29:10.856) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:29:10.974) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:29:10.976) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:29:11.094) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -245,7 +245,7 @@ I (02:30:10.626) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:30:10.744) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:30:10.746) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:30:10.864) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:30:10.866) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:30:10.866) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:30:10.984) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:30:10.984) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:30:11.104) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -335,7 +335,7 @@ I (02:30:23.626) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:30:23.744) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:30:23.746) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:30:23.864) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:30:23.866) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:30:23.866) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:30:23.984) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:30:23.986) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:30:24.104) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -413,7 +413,7 @@ I (02:30:33.626) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:30:33.744) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:30:33.745) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:30:33.864) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:30:33.866) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:30:33.866) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:30:33.984) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:30:33.986) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:30:34.104) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -505,7 +505,7 @@ I (02:30:39.935) MSG_DECODER: [Connect 8/10 -> Touch Screen] Controller heartbea
 I (02:30:40.054) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:30:40.056) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:30:40.174) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:30:40.176) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:30:40.176) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:30:40.294) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:30:40.296) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:30:40.414) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -587,7 +587,7 @@ I (02:31:39.636) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:31:39.754) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:31:39.756) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:31:39.874) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:31:39.876) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:31:39.876) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:31:39.994) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:31:39.996) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:31:40.114) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -670,7 +670,7 @@ I (02:32:39.646) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:32:39.764) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:32:39.765) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:32:39.884) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:32:39.886) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:32:39.886) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:32:40.004) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:32:40.005) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:32:40.124) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -752,7 +752,7 @@ I (02:33:39.656) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:33:39.774) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:33:39.774) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:33:39.894) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:33:39.895) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:33:39.895) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:33:40.014) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:33:40.015) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:33:40.134) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -832,7 +832,7 @@ I (02:34:39.666) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:34:39.784) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:34:39.785) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:34:39.904) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:34:39.906) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:34:39.906) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:34:40.024) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:34:40.025) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:34:40.145) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -944,7 +944,7 @@ I (02:34:45.945) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:34:46.074) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:34:46.076) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:34:46.194) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:34:46.196) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:34:46.196) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:34:46.314) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:34:46.315) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:34:46.434) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -1045,7 +1045,7 @@ I (02:35:45.676) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:35:45.795) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:35:45.796) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:35:45.914) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:35:45.916) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:35:45.916) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:35:46.034) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:35:46.036) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:35:46.154) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -1151,7 +1151,7 @@ I (02:36:42.726) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:36:42.844) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:36:42.846) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:36:42.964) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:36:42.966) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:36:42.966) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:36:43.024) MSG_DECODER: RX MSG: 02 00 62 FF FF 80 00 16 0E 06 19 00 19 03 
 I (02:36:43.025) MSG_DECODER: [Connect 8/10 -> Broadcast] Current temperature - 25°C (temp2: not connected)
 I (02:36:43.094) MSG_DECODER: RX MSG: 02 00 62 FF FF 80 00 31 0E 21 19 AA C3 03 
@@ -1300,7 +1300,7 @@ I (02:37:37.725) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:37:37.844) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:37:37.845) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:37:37.964) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:37:37.966) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:37:37.966) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:37:38.084) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:37:38.086) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:37:38.214) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -1417,7 +1417,7 @@ I (02:38:33.696) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:38:33.814) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:38:33.815) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:38:33.934) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:38:33.936) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:38:33.936) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:38:34.054) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:38:34.056) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:38:34.174) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -1515,7 +1515,7 @@ I (02:38:59.706) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:38:59.824) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:38:59.825) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:38:59.944) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:38:59.946) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:38:59.946) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:39:00.064) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:39:00.066) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:39:00.184) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -1593,7 +1593,7 @@ I (02:39:59.716) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:39:59.834) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:39:59.835) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:39:59.954) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:39:59.956) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:39:59.956) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:40:00.074) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:40:00.076) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:40:00.194) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -1681,7 +1681,7 @@ I (02:40:22.756) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:40:22.874) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:40:22.875) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:40:22.994) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:40:22.996) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:40:22.996) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:40:23.114) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:40:23.116) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:40:23.234) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
@@ -1771,7 +1771,7 @@ I (02:40:36.045) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:40:36.164) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:40:36.164) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:40:36.284) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:40:36.286) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:40:36.286) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:40:36.524) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1D 0F 3C 01 4A 00 4B 03 
 I (02:40:36.526) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator pH setpoint - 7.4
 I (02:40:36.714) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1D 0F 3C 02 9E 02 A2 03 
@@ -1863,7 +1863,7 @@ I (02:41:35.725) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
 I (02:41:35.844) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
 I (02:41:35.846) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
 I (02:41:35.964) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
-I (02:41:35.966) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen unknown (CMD 0x05): 0x01
+I (02:41:35.966) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
 I (02:41:36.084) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
 I (02:41:36.085) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
 I (02:41:36.204) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 

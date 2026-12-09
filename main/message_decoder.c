@@ -53,42 +53,7 @@ static inline void record_undocumented(const uint8_t *data, int len)
 }
 
 // ======================================================
-// Helper function for pattern matching
-// ======================================================
-
-/**
- * Match data against a hex string pattern (e.g. "02 00 50 FF FF")
- * Returns true if data matches pattern
- */
-static bool match_pattern(const uint8_t *data, int data_len, const char *pattern)
-{
-    int data_idx = 0;
-    const char *p = pattern;
-
-    while (*p && data_idx < data_len) {
-        // Skip whitespace
-        while (*p == ' ' || *p == '\t') p++;
-        if (!*p) break;
-
-        // Parse two hex digits
-        if (!*p || !*(p + 1)) return false;  // Need 2 hex digits
-
-        char hex[3] = {p[0], p[1], 0};
-        unsigned long expected = strtoul(hex, NULL, 16);
-
-        if (data[data_idx] != (uint8_t)expected) {
-            return false;
-        }
-
-        data_idx++;
-        p += 2;
-    }
-
-    return true;  // All pattern bytes matched
-}
-
-// ======================================================
-// Message type patterns (as hex strings for readability)
+// Dispatch notes
 // ======================================================
 
 // Device status (CMD 0x12) is dispatched on the CMD byte in dispatch_message()
@@ -99,46 +64,16 @@ static bool match_pattern(const uint8_t *data, int data_len, const char *pattern
 // dispatch_message() — see PROTOCOL.md command `0x38`. Routing is by
 // (reg_id, slot) via REGISTER_HANDLERS, independent of the source device.
 
-// Message type patterns (messages start with 0x02, end with 0x03)
-// 50 Main Controller (Connect 10)
-static const char *MSG_TYPE_TEMP_SETTING =          "02 00 50 FF FF 80 00 17 10 F7";
-static const char *MSG_TYPE_CONFIG =                "02 00 50 FF FF 80 00 26 0E 04";
-static const char *MSG_TYPE_MODE =                  "02 00 50 FF FF 80 00 14 0D F1";
-static const char *MSG_TYPE_CHANNELS =              "02 00 50 00 6F 80 00 0D 0D 5B";
-static const char *MSG_TYPE_CHANNEL_STATUS =        "02 00 50 FF FF 80 00 0B 25 00";
-static const char *MSG_TYPE_LIGHT_CONFIG =          "02 00 50 FF FF 80 00 06 0E E4";
-static const char *MSG_TYPE_CONTROLLER_TIME =       "02 00 50 FF FF 80 00 FD 0F DC";
-static const char *MSG_TYPE_TOUCHSCREEN_UNKNOWN3 =  "02 00 50 FF FF 80 00 05 0D E2";
-
-// Heater commands (Touchscreen 0x0050 -> All Heaters 0x007F), sent as a pair
-// whenever the Touchscreen switches the heater. See PROTOCOL.md commands `0x1A`
-// and `0x41`.
-static const char *MSG_TYPE_HEATER_TOGGLE_CMD =     "02 00 50 00 7F 00 00 1A 0B F6";
-static const char *MSG_TYPE_HEATER_TARGET_STATE =    "02 00 50 00 7F 80 00 41 0E A0";
+// Temperature settings (CMD 0x17) are dispatched on the CMD byte and routed
+// by source address in handle_temp_settings() — the Touchscreen and the heater
+// devices send different layouts with different meanings. See PROTOCOL.md
+// command `0x17`.
 
 // Water temperature reading (CMD 0x16) is dispatched source-agnostically in
 // dispatch_message() — see PROTOCOL.md command `0x16`. Observed from the
 // Connect 8/10 Controller (0x0062, LEN 0x0E, 2-byte payload temp1+temp2),
 // and the heater devices — Genus 0x0070, Viron 0x0071, HiNRG 0x0072 and
 // ICI 0x0074 (LEN 0x0D, 1-byte payload temp1 only).
-
-// 62 Connect 8/10 Controller
-static const char *MSG_TYPE_CONTROLLER_UNKNOWN2B =  "02 00 62 00 50 80 00 2B 0E 6D";
-
-// 70 Genus Heater (Active i25 Evo)
-static const char *MSG_TYPE_GENUS_HEATER_TEMP_SETTING = "02 00 70 FF FF 80 00 17 0E 15";
-
-// 71 AstralPool Viron Gas Heater
-// CMD 0x16 (temperature reading) is handled by the source-agnostic handler above.
-static const char *MSG_TYPE_VIRON_HEATER_TEMP_SETTING = "02 00 71 FF FF 80 00 17 0E 16";
-
-// 72 AstralPool HiNRG Gas Heater
-// CMD 0x16 (temperature reading) is handled by the source-agnostic handler above.
-static const char *MSG_TYPE_HINRG_HEATER_TEMP_SETTING = "02 00 72 FF FF 80 00 17 0E 17";
-
-// 74 AstralPool ICI Gas Heater (Astral/Fluidra ICI 400B NG)
-// CMD 0x16 (temperature reading) is handled by the source-agnostic handler above.
-static const char *MSG_TYPE_ICI_HEATER_TEMP_SETTING = "02 00 74 FF FF 80 00 17 0E 19";
 
 // Chlorinator setpoints (CMD 0x1D) and readings (CMD 0x1F) are dispatched
 // source-agnostically in dispatch_message() — see PROTOCOL.md commands `0x1D`
@@ -166,11 +101,6 @@ static const char *MSG_TYPE_ICI_HEATER_TEMP_SETTING = "02 00 74 FF FF 80 00 17 0
 // in dispatch_message() — see PROTOCOL.md command `0x19`. Slot byte (payload[0])
 // selects Pool/Spa (0x01/0x02, 3-byte payload from 0x00F0 Gateway) or heater
 // pair (0x03, 5-byte payload from 0x0050 Touch Screen to 0x007F).
-
-// A0 Viron Pump Telemetry
-static const char *MSG_TYPE_PUMP_SPEED =              "02 00 A0 FF FF 80 00 3B 0E 69";
-static const char *MSG_TYPE_PUMP_SPEED_V2 =           "02 00 A0 FF FF 80 00 3B 10 6B";
-static const char *MSG_TYPE_PUMP_BUTTONS =            "02 00 A0 FF FF 80 00 1B 0D 48";
 
 // ======================================================
 // Lookup tables and constants
@@ -584,7 +514,7 @@ static bool handle_channel_count(const uint8_t *data, int len, const uint8_t *pa
 static bool handle_channel_category(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
 static bool handle_channel_light_zone(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
 static bool handle_valve_state(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
-static bool handle_touchscreen_unknown3(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
+static bool handle_touchscreen_activation_ack(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
 static bool handle_heater1_state(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
 static bool handle_separate_pool_spa_modes(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
 static bool handle_mode_register(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
@@ -1870,8 +1800,7 @@ static bool handle_heater(
 }
 
 /**
- * Handler: Temperature setting message — Touchscreen (0x0050) broadcast.
- * Pattern: "02 00 50 FF FF 80 00 17 10 F7"
+ * Handler: Temperature settings (CMD 0x17) — Touchscreen (0x0050) broadcast.
  *
  * This is the controller's own setpoint broadcast (carries real °C and °F for
  * both circuits). Routed to Heater 1 (heaters[0]) — the primary heater whose
@@ -1912,8 +1841,7 @@ static bool handle_temp_setting(
 }
 
 /**
- * Handler: Mode message (Spa/Pool)
- * Pattern: "02 00 50 FF FF 80 00 14 0D F1"
+ * Handler: Mode (CMD 0x14) — Spa/Pool broadcast.
  */
 static bool handle_mode(
     const uint8_t *data, int len,
@@ -1970,8 +1898,8 @@ static bool handle_mode_toggle_cmd(
 }
 
 /**
- * Handler: Configuration message
- * Pattern: "02 00 50 FF FF 80 00 26 0E 04"
+ * Handler: Configuration (CMD 0x26) — temperature scale, step, heater
+ * state and heat/cool mode bits.
  */
 static bool handle_config(
     const uint8_t *data, int len,
@@ -2012,8 +1940,7 @@ static bool handle_config(
 }
 
 /**
- * Handler: Controller time/clock message
- * Pattern: "02 00 50 FF FF 80 00 FD 0F DC"
+ * Handler: Controller day/time (CMD 0xFD) — Touchscreen clock broadcast.
  */
 static bool handle_controller_time(
     const uint8_t *data, int len,
@@ -2185,11 +2112,11 @@ static bool handle_unknown(
 }
 
 /**
- * Handler: Touchscreen unknown broadcast (CMD 0x05)
- * Invariant across all captures: data byte always 0x00 or 0x01.
- * Silenced here to avoid spurious "Unhandled" warnings.
+ * Handler: Touchscreen activation ack (CMD 0x05)
+ * Sent just before the mode/channel broadcasts that follow a mode or
+ * favourite activation. Log-only; the data byte is always 0x00 or 0x01.
  */
-static bool handle_touchscreen_unknown3(
+static bool handle_touchscreen_activation_ack(
     const uint8_t *data, int len,
     const uint8_t *payload, int payload_len,
     const char *addr_info,
@@ -2199,11 +2126,11 @@ static bool handle_touchscreen_unknown3(
     // PROTOCOL.md 0x05: byte 10 is observed only as 0x00 or 0x01. Flag anything
     // else (unconfirmed whether it is a fixed ack sentinel or a flags field).
     if (payload_len > 0 && ack > 0x01) {
-        ESP_LOGW(TAG, "%s Touchscreen unknown (CMD 0x05) - UNEXPECTED VALUE: 0x%02X (expected 0x00|0x01)",
+        ESP_LOGW(TAG, "%s Touchscreen activation ack (CMD 0x05) - UNEXPECTED VALUE: 0x%02X (expected 0x00|0x01)",
                  addr_info, ack);
         record_undocumented(data, len);
     } else {
-        ESP_LOGI(TAG, "%s Touchscreen unknown (CMD 0x05): 0x%02X", addr_info, ack);
+        ESP_LOGI(TAG, "%s Touchscreen activation ack (CMD 0x05): 0x%02X", addr_info, ack);
     }
     return true;
 }
@@ -3177,8 +3104,7 @@ static bool handle_set_channel_state(
 }
 
 /**
- * Handler: Light configuration message
- * Pattern: "02 00 50 FF FF 80 00 06 0E E4"
+ * Handler: Lighting zone configuration (CMD 0x06) — a zone's on/off state.
  */
 static bool handle_light_config(
     const uint8_t *data, int len,
@@ -3310,7 +3236,8 @@ static bool handle_light_resync(
  *
  * Zero-payload unicast from the Touchscreen (0x0050) to All Heaters (0x007F)
  * that switches the heater to its other on/off state. The heater answers with
- * its own CMD 0x12 status, which is what updates state.
+ * its own CMD 0x12 status, which is what updates state. Only the form with no
+ * payload has been seen; a 0x1A carrying data is flagged as undocumented.
  */
 static bool handle_heater_toggle_cmd(
     const uint8_t *data, int len,
@@ -3318,14 +3245,14 @@ static bool handle_heater_toggle_cmd(
     const char *addr_info,
     message_decoder_context_t *ctx)
 {
-    ESP_LOGI(TAG, "%s Heater toggle command", addr_info);
+    if (payload_len > 0) {
+        ESP_LOGW(TAG, "%s Heater toggle command - unexpected payload (%d bytes)",
+                 addr_info, payload_len);
+        record_undocumented(data, len);
+        return true;
+    }
 
-    // No payload check here, deliberately: a 0x1A that matches the pattern is
-    // byte-for-byte identical every time. The pattern pins bytes 0-9, framing
-    // slices the frame at the LEN byte (which the pattern pins to 0x0B) and
-    // requires the last byte to be ETX, so there is no byte left to vary. Any
-    // 0x1A that differs fails the pattern and is recorded as UNHANDLED by
-    // decode_message instead.
+    ESP_LOGI(TAG, "%s Heater toggle command", addr_info);
     return true;
 }
 
@@ -4354,8 +4281,8 @@ static bool handle_favourite_enable(
 
 
 /**
- * Handler: Active channels bitmask message
- * Pattern: "02 00 50 00 6F 80 00 0D 0D 5B"
+ * Handler: Active channels bitmask (CMD 0x0D) — bit n = channel n+1.
+ * Log-only; channel state comes from CMD 0x0B.
  */
 static bool handle_channels(
     const uint8_t *data, int len,
@@ -4408,8 +4335,9 @@ static bool handle_valve_sync(
 }
 
 /**
- * Handler: Channel status message (most complex handler)
- * Pattern: "02 00 50 FF FF 80 00 0B 25 00"
+ * Handler: Channel status (CMD 0x0B) — type, state and active flag for
+ * every channel. Channels past the end of a short payload are logged as
+ * Unused and left unchanged.
  */
 static bool handle_channel_status(
     const uint8_t *data, int len,
@@ -4548,8 +4476,10 @@ static bool handle_channel_status(
 
 /**
  * Handler: Pump speed telemetry (CMD 0x3B, source 0x00A0).
- * Two-byte big-endian RPM value broadcast every ~60 seconds by the
- * Viron XT Variable Speed Pump. See PROTOCOL.md command `0x3B`.
+ * Broadcast every ~60 seconds by the Viron XT Variable Speed Pump. The payload
+ * is a big-endian RPM (2 bytes, older pump firmware) or RPM then power in
+ * watts (4 bytes); any other length is left undecoded. See PROTOCOL.md
+ * command `0x3B`.
  */
 static bool handle_pump_speed(
     const uint8_t *data, int len,
@@ -4603,8 +4533,8 @@ static bool handle_pump_speed(
 }
 
 /**
- * Handler: Pump speed command (Controller -> Pump)
- * Pattern: "02 00 50 00 A0 80 00 18 0D 97" or "02 00 84 00 A0 80 00 18 0D CB"
+ * Handler: Pump speed command (CMD 0x18) — Touchscreen (0x0050) or Viron
+ * Chlorinator (0x0084) to the pump (0x00A0).
  *
  * Master speed preset command sent from the controller to the pump.
  * Mapping: 0x00=LOW, 0x01=MED, 0x02=HIGH.
@@ -4704,7 +4634,6 @@ static bool handle_vx11s_backwash(
 
 /**
  * Handler: Connect 8/10 Controller -> Touchscreen heartbeat (CMD 0x2B)
- * Pattern: "02 00 62 00 50 80 00 2B 0E 6D"
  *
  * Unicast from the controller (0x0062) directly to the Touchscreen (0x0050)
  * roughly every 60 s. Purpose unknown; the 2-byte payload is 02 00 in every
@@ -4869,6 +4798,40 @@ static bool handle_device_status(
     }
 }
 
+// Source addresses for routing CMD 0x17. Heater devices sit in 0x0070-0x007E
+// (Genus 0x0070, Viron 0x0071, HiNRG 0x0072, ICI 0x0074); 0x007F is the
+// All Heaters address, which no device sends from.
+#define TEMP_SETTINGS_SRC_TOUCHSCREEN  0x0050
+#define HEATER_ADDR_FIRST              0x0070
+#define HEATER_ADDR_LAST               0x007E
+
+/**
+ * Router: Temperature settings (CMD 0x17)
+ *
+ * The Touchscreen broadcasts the controller's Heater 1 setpoints (°C and °F);
+ * a heater device broadcasts its own setpoints (°C only), which name no heater
+ * slot. The two mean different things, so the handler is chosen by source
+ * address rather than by payload length. Any heater in the heater address
+ * range is routed to the heater handler; other sources fall through to
+ * handle_unknown.
+ */
+static bool handle_temp_settings(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    uint16_t src = ((uint16_t)data[1] << 8) | data[2];
+
+    if (src == TEMP_SETTINGS_SRC_TOUCHSCREEN) {
+        return handle_temp_setting(data, len, payload, payload_len, addr_info, ctx);
+    }
+    if (src >= HEATER_ADDR_FIRST && src <= HEATER_ADDR_LAST) {
+        return handle_heater_temp_setting(data, len, payload, payload_len, addr_info, ctx);
+    }
+    return handle_unknown(data, len, payload, payload_len, addr_info, ctx);
+}
+
 static bool dispatch_message(
     const uint8_t *data, int len,
     const uint8_t *payload, int payload_len,
@@ -4908,6 +4871,31 @@ static bool dispatch_message(
     // originates it as its own 0xAC1D.
     if (cmd == 0x0F) {
         return handle_set_channel_state(data, len, payload, payload_len, addr_info, ctx);
+    }
+
+    // Channel status (CMD 0x0B) — dispatched on the CMD byte alone; only the
+    // Touchscreen (0x0050) observed sending it so far
+    if (cmd == 0x0B) {
+        return handle_channel_status(data, len, payload, payload_len, addr_info, ctx);
+    }
+
+    // Active channels bitmask (CMD 0x0D) — dispatched on the CMD byte alone;
+    // only the Touchscreen (0x0050), to Internal Channels (0x006F), observed
+    // sending it
+    if (cmd == 0x0D) {
+        return handle_channels(data, len, payload, payload_len, addr_info, ctx);
+    }
+
+    // Touchscreen activation ack (CMD 0x05) — dispatched on the CMD byte
+    // alone; only the Touchscreen (0x0050) observed sending it so far
+    if (cmd == 0x05) {
+        return handle_touchscreen_activation_ack(data, len, payload, payload_len, addr_info, ctx);
+    }
+
+    // Mode (CMD 0x14) — dispatched on the CMD byte alone; only the
+    // Touchscreen (0x0050) observed sending it so far
+    if (cmd == 0x14) {
+        return handle_mode(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // Mode toggle command (CMD 0x15) — source-agnostic. Both forms toggle the
@@ -4974,6 +4962,12 @@ static bool dispatch_message(
         }
     }
 
+    // Pump button activity (CMD 0x1B) — dispatched on the CMD byte alone;
+    // only the Viron XT Pump (0x00A0) observed sending it so far
+    if (cmd == 0x1B) {
+        return handle_pump_buttons(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Safety Backwash broadcast (CMD 0x1C) — sent by the VX 11S v3
     // (0x0081). See PROTOCOL.md command `0x1C`.
     if (cmd == 0x1C) {
@@ -5016,6 +5010,12 @@ static bool dispatch_message(
     // itself; same 1-byte favourite-value payload from either source.
     if (cmd == 0x2A) {
         return handle_favourite_control_cmd(data, len, payload, payload_len, addr_info, ctx);
+    }
+
+    // Controller heartbeat (CMD 0x2B) — dispatched on the CMD byte alone;
+    // only the Connect 8/10 (0x0062) observed sending it so far
+    if (cmd == 0x2B) {
+        return handle_controller_heartbeat(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // Register read request (CMD 0x39) — source-agnostic. Observed from the
@@ -5081,6 +5081,19 @@ static bool dispatch_message(
         return handle_register_write_request(data, len, payload, payload_len, addr_info, ctx);
     }
 
+    // Pump speed telemetry (CMD 0x3B) — dispatched on the CMD byte alone;
+    // only the Viron XT Pump (0x00A0) observed sending it so far. The handler
+    // picks the payload layout by length.
+    if (cmd == 0x3B) {
+        return handle_pump_speed(data, len, payload, payload_len, addr_info, ctx);
+    }
+
+    // Lighting zone configuration (CMD 0x06) — dispatched on the CMD byte
+    // alone; only the Touchscreen (0x0050) observed sending it so far
+    if (cmd == 0x06) {
+        return handle_light_config(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Lighting zone color broadcast (CMD 0x07) — dispatched on the CMD byte
     // alone; only the Touchscreen (0x0050) observed sending it so far
     if (cmd == 0x07) {
@@ -5105,70 +5118,34 @@ static bool dispatch_message(
         return handle_solar_status_broadcast(data, len, payload, payload_len, addr_info, ctx);
     }
 
-    // Configuration messages
-    if (match_pattern(data, len, MSG_TYPE_LIGHT_CONFIG)) {
-        return handle_light_config(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    if (match_pattern(data, len, MSG_TYPE_CONFIG)) {
-        return handle_config(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Operational messages
-    if (match_pattern(data, len, MSG_TYPE_MODE)) {
-        return handle_mode(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    if (match_pattern(data, len, MSG_TYPE_CHANNELS)) {
-        return handle_channels(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    if (match_pattern(data, len, MSG_TYPE_CHANNEL_STATUS)) {
-        return handle_channel_status(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Temperature messages
-    if (match_pattern(data, len, MSG_TYPE_TEMP_SETTING)) {
-        return handle_temp_setting(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    if (match_pattern(data, len, MSG_TYPE_CONTROLLER_UNKNOWN2B)) {
-        return handle_controller_heartbeat(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Heater temperature setting messages
-    if (match_pattern(data, len, MSG_TYPE_GENUS_HEATER_TEMP_SETTING) ||
-        match_pattern(data, len, MSG_TYPE_VIRON_HEATER_TEMP_SETTING) ||
-        match_pattern(data, len, MSG_TYPE_HINRG_HEATER_TEMP_SETTING) || 
-        match_pattern(data, len, MSG_TYPE_ICI_HEATER_TEMP_SETTING)) {
-        return handle_heater_temp_setting(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Controller info messages
-    if (match_pattern(data, len, MSG_TYPE_CONTROLLER_TIME)) {
+    // Controller day/time (CMD 0xFD) — dispatched on the CMD byte alone;
+    // only the Touchscreen (0x0050) observed sending it so far
+    if (cmd == 0xFD) {
         return handle_controller_time(data, len, payload, payload_len, addr_info, ctx);
     }
 
-    if (match_pattern(data, len, MSG_TYPE_HEATER_TOGGLE_CMD)) {
-        return handle_heater_toggle_cmd(data, len, payload, payload_len, addr_info, ctx);
+    // Configuration (CMD 0x26) — dispatched on the CMD byte alone; only the
+    // Touchscreen (0x0050) observed sending it so far
+    if (cmd == 0x26) {
+        return handle_config(data, len, payload, payload_len, addr_info, ctx);
     }
 
-    if (match_pattern(data, len, MSG_TYPE_HEATER_TARGET_STATE)) {
+    // Heater target state (CMD 0x41) — dispatched on the CMD byte alone; only
+    // the Touchscreen (0x0050), to All Heaters (0x007F), observed sending it
+    if (cmd == 0x41) {
         return handle_heater_target_state(data, len, payload, payload_len, addr_info, ctx);
     }
 
-    if (match_pattern(data, len, MSG_TYPE_TOUCHSCREEN_UNKNOWN3)) {
-        return handle_touchscreen_unknown3(data, len, payload, payload_len, addr_info, ctx);
+    // Heater toggle command (CMD 0x1A) — dispatched on the CMD byte alone;
+    // only the Touchscreen (0x0050), to All Heaters (0x007F), observed sending it
+    if (cmd == 0x1A) {
+        return handle_heater_toggle_cmd(data, len, payload, payload_len, addr_info, ctx);
     }
 
-    // Viron Pump Telemetry (0x00A0) messages
-    if (match_pattern(data, len, MSG_TYPE_PUMP_SPEED) ||
-        match_pattern(data, len, MSG_TYPE_PUMP_SPEED_V2)) {
-        return handle_pump_speed(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    if (match_pattern(data, len, MSG_TYPE_PUMP_BUTTONS)) {
-        return handle_pump_buttons(data, len, payload, payload_len, addr_info, ctx);
+    // Temperature settings (CMD 0x17) — routed by source address, since the
+    // Touchscreen and the heaters send different layouts with different meanings
+    if (cmd == 0x17) {
+        return handle_temp_settings(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // No handler matched - log as unknown
