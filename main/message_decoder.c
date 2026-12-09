@@ -102,7 +102,6 @@ static bool match_pattern(const uint8_t *data, int data_len, const char *pattern
 // Message type patterns (messages start with 0x02, end with 0x03)
 // 50 Main Controller (Connect 10)
 static const char *MSG_TYPE_TEMP_SETTING =          "02 00 50 FF FF 80 00 17 10 F7";
-static const char *MSG_TYPE_CHANNELS =              "02 00 50 00 6F 80 00 0D 0D 5B";
 
 // Water temperature reading (CMD 0x16) is dispatched source-agnostically in
 // dispatch_message() — see PROTOCOL.md command `0x16`. Observed from the
@@ -4336,8 +4335,8 @@ static bool handle_favourite_enable(
 
 
 /**
- * Handler: Active channels bitmask message
- * Pattern: "02 00 50 00 6F 80 00 0D 0D 5B"
+ * Handler: Active channels bitmask (CMD 0x0D) — bit n = channel n+1.
+ * Log-only; channel state comes from CMD 0x0B.
  */
 static bool handle_channels(
     const uint8_t *data, int len,
@@ -4898,6 +4897,13 @@ static bool dispatch_message(
         return handle_channel_status(data, len, payload, payload_len, addr_info, ctx);
     }
 
+    // Active channels bitmask (CMD 0x0D) — dispatched on the CMD byte alone;
+    // only the Touchscreen (0x0050), to Internal Channels (0x006F), observed
+    // sending it
+    if (cmd == 0x0D) {
+        return handle_channels(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Touchscreen activation ack (CMD 0x05) — dispatched on the CMD byte
     // alone; only the Touchscreen (0x0050) observed sending it so far
     if (cmd == 0x05) {
@@ -5145,11 +5151,6 @@ static bool dispatch_message(
     // only the Touchscreen (0x0050), to All Heaters (0x007F), observed sending it
     if (cmd == 0x1A) {
         return handle_heater_toggle_cmd(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Operational messages
-    if (match_pattern(data, len, MSG_TYPE_CHANNELS)) {
-        return handle_channels(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // Temperature messages
