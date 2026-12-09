@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Decoded the VX 11S v3 chlorinator's Safety Backwash broadcast (CMD `0x1C`), which it repeats every minute while a backwash run started from its panel is in progress. It is now logged (e.g. `Safety backwash - active (0x01)`) instead of as an unknown command. A new Home Assistant binary sensor, "Safety Backwash" (also `backwash` in `/status`), turns on as soon as a backwash starts, and off when the chlorinator reports the end (`0x1C 00`) or, for runs where it doesn't, 150 s after its last `0x1C`, so automations can hold off while a backwash runs. The sensor appears once the chlorinator has been heard. PROTOCOL.md documents it, along with what the chlorinator's Pool, Spa and Safety Backwash buttons do and don't send on the bus. The `chlorinator.txt` replay test covers it
 ### Changed
 ### Fixed
+- Fixed the Home Assistant "Service Mode" binary sensor sometimes never appearing, or showing a stale state. If service mode was decoded before MQTT connected, or changed while MQTT was down, the discovery message and state were dropped but still counted as sent, so they weren't sent again until service mode next changed. They are now held back until MQTT is connected
 ### Removed
 ### Deprecated
 ### Security

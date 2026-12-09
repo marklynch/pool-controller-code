@@ -987,6 +987,8 @@ void mqtt_publish_pump_energy(double energy_kwh)
 
 void mqtt_publish_service_mode(const pool_state_t *current_state)
 {
+    if (!mqtt_client_is_connected()) return;
+
     // Check if anything changed
     if (s_last_published_state.service_mode_valid == current_state->service_mode_valid &&
         s_last_published_state.service_mode == current_state->service_mode) {
@@ -1021,6 +1023,8 @@ void mqtt_publish_service_mode(const pool_state_t *current_state)
 
 void mqtt_publish_backwash(const pool_state_t *current_state)
 {
+    if (!mqtt_client_is_connected()) return;
+
     if (s_last_published_state.backwash_valid == current_state->backwash_valid &&
         s_last_published_state.backwash_active == current_state->backwash_active) {
         return;  // No change, skip publish

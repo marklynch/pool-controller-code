@@ -172,9 +172,6 @@ static const char *MSG_TYPE_PUMP_SPEED =              "02 00 A0 FF FF 80 00 3B 0
 static const char *MSG_TYPE_PUMP_SPEED_V2 =           "02 00 A0 FF FF 80 00 3B 10 6B";
 static const char *MSG_TYPE_PUMP_BUTTONS =            "02 00 A0 FF FF 80 00 1B 0D 48";
 
-// 81 VX 11S v3 Salt Chlorinator
-static const char *MSG_TYPE_VX11S_BACKWASH =          "02 00 81 FF FF 80 00 1C 0D 2A";
-
 // ======================================================
 // Lookup tables and constants
 // ======================================================
@@ -4977,6 +4974,12 @@ static bool dispatch_message(
         }
     }
 
+    // Safety Backwash broadcast (CMD 0x1C) — sent by the VX 11S v3
+    // (0x0081). See PROTOCOL.md command `0x1C`.
+    if (cmd == 0x1C) {
+        return handle_vx11s_backwash(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Chlorinator setpoint (CMD 0x1D) and reading (CMD 0x1F) — same
     // `{channel, value_lo, value_hi}` payload from both 0x0090 RolaChem and
     // 0x0084 Viron, only the source address (and resulting checksum1 byte)
@@ -5166,11 +5169,6 @@ static bool dispatch_message(
 
     if (match_pattern(data, len, MSG_TYPE_PUMP_BUTTONS)) {
         return handle_pump_buttons(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // VX 11S v3 Salt Chlorinator (0x0081) messages
-    if (match_pattern(data, len, MSG_TYPE_VX11S_BACKWASH)) {
-        return handle_vx11s_backwash(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // No handler matched - log as unknown
