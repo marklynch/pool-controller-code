@@ -151,10 +151,6 @@ static const char *MSG_TYPE_ICI_HEATER_TEMP_SETTING = "02 00 74 FF FF 80 00 17 0
 // selects Pool/Spa (0x01/0x02, 3-byte payload from 0x00F0 Gateway) or heater
 // pair (0x03, 5-byte payload from 0x0050 Touch Screen to 0x007F).
 
-// A0 Viron Pump Telemetry
-static const char *MSG_TYPE_PUMP_SPEED =              "02 00 A0 FF FF 80 00 3B 0E 69";
-static const char *MSG_TYPE_PUMP_SPEED_V2 =           "02 00 A0 FF FF 80 00 3B 10 6B";
-
 // ======================================================
 // Lookup tables and constants
 // ======================================================
@@ -4530,8 +4526,10 @@ static bool handle_channel_status(
 
 /**
  * Handler: Pump speed telemetry (CMD 0x3B, source 0x00A0).
- * Two-byte big-endian RPM value broadcast every ~60 seconds by the
- * Viron XT Variable Speed Pump. See PROTOCOL.md command `0x3B`.
+ * Broadcast every ~60 seconds by the Viron XT Variable Speed Pump. The payload
+ * is a big-endian RPM (2 bytes, older pump firmware) or RPM then power in
+ * watts (4 bytes); any other length is left undecoded. See PROTOCOL.md
+ * command `0x3B`.
  */
 static bool handle_pump_speed(
     const uint8_t *data, int len,
@@ -5099,6 +5097,13 @@ static bool dispatch_message(
         return handle_register_write_request(data, len, payload, payload_len, addr_info, ctx);
     }
 
+    // Pump speed telemetry (CMD 0x3B) — dispatched on the CMD byte alone;
+    // only the Viron XT Pump (0x00A0) observed sending it so far. The handler
+    // picks the payload layout by length.
+    if (cmd == 0x3B) {
+        return handle_pump_speed(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Lighting zone configuration (CMD 0x06) — dispatched on the CMD byte
     // alone; only the Touchscreen (0x0050) observed sending it so far
     if (cmd == 0x06) {
@@ -5164,12 +5169,6 @@ static bool dispatch_message(
         match_pattern(data, len, MSG_TYPE_HINRG_HEATER_TEMP_SETTING) || 
         match_pattern(data, len, MSG_TYPE_ICI_HEATER_TEMP_SETTING)) {
         return handle_heater_temp_setting(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Viron Pump Telemetry (0x00A0) messages
-    if (match_pattern(data, len, MSG_TYPE_PUMP_SPEED) ||
-        match_pattern(data, len, MSG_TYPE_PUMP_SPEED_V2)) {
-        return handle_pump_speed(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // No handler matched - log as unknown
