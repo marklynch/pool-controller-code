@@ -129,6 +129,11 @@ const uint8_t* multicolor_light_color_codes(uint8_t light_type, int *count);
 #define CHLOR_SLOT_PH           0x01
 #define CHLOR_SLOT_ORP          0x02
 
+// Slot byte (payload[0]) of the temperature setpoint command (CMD 0x19).
+#define TEMP_SET_SLOT_POOL      0x01
+#define TEMP_SET_SLOT_SPA       0x02
+#define TEMP_SET_SLOT_HEATERS   0x03  // Heater pair, °C and °F
+
 // pH values (setpoints and readings) are carried as pH x 10, e.g. 74 = 7.4.
 #define CHLOR_PH_SCALE          10
 

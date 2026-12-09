@@ -2618,7 +2618,7 @@ static bool handle_temp_set_cmd_pool_spa(
     uint8_t target = payload[0];
     uint8_t temp_c = payload[1];  // Repeated at payload[2], only need one
 
-    const char *target_name = (target == 0x01) ? "Pool" : "Spa";
+    const char *target_name = (target == TEMP_SET_SLOT_POOL) ? "Pool" : "Spa";
     ESP_LOGI(TAG, "%s Temperature set command - %s setpoint -> %d°C",
              addr_info, target_name, temp_c);
 
@@ -4798,6 +4798,124 @@ static bool handle_device_status(
     }
 }
 
+/**
+ * Router: Temperature setpoint command (CMD 0x19) — routed by the slot byte
+ * (payload[0]): Pool/Spa setpoint (3-byte payload, Gateway-sourced) or the
+ * heater pair setpoint (5-byte payload in °C and °F, Touchscreen to 0x007F).
+ */
+static bool handle_temp_set_cmd(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    if (payload_len >= 1) {
+        switch (payload[0]) {
+            case TEMP_SET_SLOT_POOL:
+            case TEMP_SET_SLOT_SPA:
+                return handle_temp_set_cmd_pool_spa(data, len, payload, payload_len, addr_info, ctx);
+            case TEMP_SET_SLOT_HEATERS:
+                return handle_temp_set_cmd_heaters(data, len, payload, payload_len, addr_info, ctx);
+        }
+    }
+    return handle_unknown(data, len, payload, payload_len, addr_info, ctx);
+}
+
+/**
+ * Router: Chlorinator setpoint (CMD 0x1D) — routed by the slot byte
+ * (payload[0]). Same `{slot, value_lo, value_hi}` payload from the RolaChem
+ * (0x0090) and Viron (0x0084); the VX 11S v3 (0x0081) sends the output level.
+ */
+static bool handle_chlor_setpoint(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    if (payload_len >= 1) {
+        switch (payload[0]) {
+            case CHLOR_SLOT_OUTPUT_LEVEL:
+                return handle_chlor_output_level(data, len, payload, payload_len, addr_info, ctx);
+            case CHLOR_SLOT_PH:
+                return handle_chlor_ph_setpoint(data, len, payload, payload_len, addr_info, ctx);
+            case CHLOR_SLOT_ORP:
+                return handle_chlor_orp_setpoint(data, len, payload, payload_len, addr_info, ctx);
+        }
+    }
+    return handle_unknown(data, len, payload, payload_len, addr_info, ctx);
+}
+
+/**
+ * Router: Chlorinator reading (CMD 0x1F) — routed by the slot byte
+ * (payload[0]): pH or ORP.
+ */
+static bool handle_chlor_reading(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    if (payload_len >= 1) {
+        switch (payload[0]) {
+            case CHLOR_SLOT_PH:
+                return handle_chlor_ph_reading(data, len, payload, payload_len, addr_info, ctx);
+            case CHLOR_SLOT_ORP:
+                return handle_chlor_orp_reading(data, len, payload, payload_len, addr_info, ctx);
+        }
+    }
+    return handle_unknown(data, len, payload, payload_len, addr_info, ctx);
+}
+
+/**
+ * Router: Register data (CMD 0x38) — source-agnostic. Routed by
+ * (reg_id, slot) through REGISTER_HANDLERS. The Touchscreen (0x0050) is the
+ * canonical responder to 0x39 reads, but the same payload shape is used
+ * wherever 0x38 originates.
+ */
+static bool handle_register_data(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    // Extract register ID and slot
+    if (payload_len < 2) {
+        ESP_LOGW(TAG, "%s Register message - Payload too short", addr_info);
+        return false;
+    }
+
+    uint8_t reg_id = payload[0];
+    uint8_t slot = payload[1];
+
+    // Find matching handler in dispatch table
+    for (int i = 0; i < REGISTER_HANDLER_COUNT; i++) {
+        const register_handler_t *entry = &REGISTER_HANDLERS[i];
+
+        if (reg_id >= entry->reg_start && reg_id <= entry->reg_end && entry->slot == slot) {
+            return entry->handler(data, len, payload, payload_len, addr_info, ctx);
+        }
+    }
+
+    // No handler for this (reg_id, slot): log the whole payload as hex
+    // (e.g. "7F 02 00 81") for protocol research
+    int payload_hex_size = payload_len * 3 + 1;
+    char *payload_hex = malloc(payload_hex_size);
+    if (!payload_hex) return false;
+    int pos = 0;
+    for (int i = 0; i < payload_len; i++) {
+        pos += snprintf(&payload_hex[pos], payload_hex_size - pos, "%02X ", payload[i]);
+    }
+    // Remove trailing space
+    if (pos > 0 && payload_hex[pos - 1] == ' ') {
+        payload_hex[pos - 1] = '\0';
+    }
+
+    ESP_LOGW(TAG, "%s Unhandled register - Reg=0x%02X, Slot=0x%02X, Payload[%d]: %s",
+             addr_info, reg_id, slot, payload_len, payload_hex);
+    free(payload_hex);
+    return false;
+}
+
 // Source addresses for routing CMD 0x17. Heater devices sit in 0x0070-0x007E
 // (Genus 0x0070, Viron 0x0071, HiNRG 0x0072, ICI 0x0074); 0x007F is the
 // All Heaters address, which no device sends from.
@@ -4949,17 +5067,9 @@ static bool dispatch_message(
         return handle_pump_speed_cmd(data, len, payload, payload_len, addr_info, ctx);
     }
 
-    // Temperature setpoint command (CMD 0x19) — source-agnostic. Routed by
-    // the slot byte (payload[0]): 0x01/0x02 = Pool/Spa setpoint (3-byte
-    // payload, Gateway-sourced); 0x03 = heater pair setpoint (5-byte payload
-    // in °C + °F, Touchscreen-sourced to 0x007F).
-    if (cmd == 0x19 && payload_len >= 1) {
-        if (payload[0] == 0x01 || payload[0] == 0x02) {
-            return handle_temp_set_cmd_pool_spa(data, len, payload, payload_len, addr_info, ctx);
-        }
-        if (payload[0] == 0x03) {
-            return handle_temp_set_cmd_heaters(data, len, payload, payload_len, addr_info, ctx);
-        }
+    // Temperature setpoint command (CMD 0x19) — routed by the slot byte
+    if (cmd == 0x19) {
+        return handle_temp_set_cmd(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // Pump button activity (CMD 0x1B) — dispatched on the CMD byte alone;
@@ -4974,34 +5084,20 @@ static bool dispatch_message(
         return handle_vx11s_backwash(data, len, payload, payload_len, addr_info, ctx);
     }
 
-    // Chlorinator setpoint (CMD 0x1D) and reading (CMD 0x1F) — same
-    // `{channel, value_lo, value_hi}` payload from both 0x0090 RolaChem and
-    // 0x0084 Viron, only the source address (and resulting checksum1 byte)
-    // differs. Dispatched by CMD byte and routed by the channel byte
-    // (payload[0]): 0x01=pH, 0x02=ORP.
-    if (cmd == 0x1D && payload_len >= 1) {
-        if (payload[0] == CHLOR_SLOT_OUTPUT_LEVEL) {
-            return handle_chlor_output_level(data, len, payload, payload_len, addr_info, ctx);
-        }
-        if (payload[0] == CHLOR_SLOT_PH) {
-            return handle_chlor_ph_setpoint(data, len, payload, payload_len, addr_info, ctx);
-        }
-        if (payload[0] == CHLOR_SLOT_ORP) {
-            return handle_chlor_orp_setpoint(data, len, payload, payload_len, addr_info, ctx);
-        }
+    // Chlorinator setpoint (CMD 0x1D) — routed by the slot byte
+    if (cmd == 0x1D) {
+        return handle_chlor_setpoint(data, len, payload, payload_len, addr_info, ctx);
     }
+
     // Chlorinator setpoint request (CMD 0x1E) — source-agnostic; the
     // Touchscreen sends it and so can we (0xAC1D).
     if (cmd == 0x1E) {
         return handle_chlor_setpoint_request(data, len, payload, payload_len, addr_info, ctx);
     }
-    if (cmd == 0x1F && payload_len >= 1) {
-        if (payload[0] == CHLOR_SLOT_PH) {
-            return handle_chlor_ph_reading(data, len, payload, payload_len, addr_info, ctx);
-        }
-        if (payload[0] == CHLOR_SLOT_ORP) {
-            return handle_chlor_orp_reading(data, len, payload, payload_len, addr_info, ctx);
-        }
+
+    // Chlorinator reading (CMD 0x1F) — routed by the slot byte
+    if (cmd == 0x1F) {
+        return handle_chlor_reading(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // Favourite control command (CMD 0x2A) — source-agnostic. Sent to the
@@ -5025,52 +5121,9 @@ static bool dispatch_message(
         return handle_register_read_request(data, len, payload, payload_len, addr_info, ctx);
     }
 
-    // Register data (CMD 0x38) — source-agnostic. Routed by (reg_id, slot)
-    // via REGISTER_HANDLERS. The Touchscreen (0x0050) is the canonical
-    // responder to gateway 0x39 reads, but the same payload shape is used
-    // wherever 0x38 originates.
+    // Register data (CMD 0x38) — routed by (reg_id, slot)
     if (cmd == 0x38) {
-        // Extract register ID and slot
-        if (payload_len < 2) {
-            ESP_LOGW(TAG, "%s Register message - Payload too short", addr_info);
-            return false;
-        }
-
-        uint8_t reg_id = payload[0];
-        uint8_t slot = payload[1];
-
-        // ESP_LOGI(TAG, "%s Register message received - Reg=0x%02X, Slot=0x%02X, searching handlers...",
-        //          addr_info, reg_id, slot);
-
-        // Find matching handler in dispatch table
-        for (int i = 0; i < REGISTER_HANDLER_COUNT; i++) {
-            const register_handler_t *entry = &REGISTER_HANDLERS[i];
-
-            if (reg_id >= entry->reg_start && reg_id <= entry->reg_end && entry->slot == slot) {
-                // ESP_LOGI(TAG, "  -> Matched handler: %s", entry->name);
-                return entry->handler(data, len, payload, payload_len, addr_info, ctx);
-            }
-        }
-
-        // If we are here it means we have an unhandled register message - log details for debugging
-        
-        // Format all payload bytes as hex for debugging (e.g., "7F 02 00 81")
-        int payload_hex_size = payload_len * 3 + 1;
-        char *payload_hex = malloc(payload_hex_size);
-        if (!payload_hex) return false;
-        int pos = 0;
-        for (int i = 0; i < payload_len; i++) {
-            pos += snprintf(&payload_hex[pos], payload_hex_size - pos, "%02X ", payload[i]);
-        }
-        // Remove trailing space
-        if (pos > 0 && payload_hex[pos - 1] == ' ') {
-            payload_hex[pos - 1] = '\0';
-        }
-
-        ESP_LOGW(TAG, "%s Unhandled register - Reg=0x%02X, Slot=0x%02X, Payload[%d]: %s",
-                 addr_info, reg_id, slot, payload_len, payload_hex);
-        free(payload_hex);
-        return false;
+        return handle_register_data(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // Register write command (CMD 0x3A) — source-agnostic. Sent by the
