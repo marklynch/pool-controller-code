@@ -106,7 +106,6 @@ static const char *MSG_TYPE_CONFIG =                "02 00 50 FF FF 80 00 26 0E 
 static const char *MSG_TYPE_CHANNELS =              "02 00 50 00 6F 80 00 0D 0D 5B";
 static const char *MSG_TYPE_CHANNEL_STATUS =        "02 00 50 FF FF 80 00 0B 25 00";
 static const char *MSG_TYPE_LIGHT_CONFIG =          "02 00 50 FF FF 80 00 06 0E E4";
-static const char *MSG_TYPE_TOUCHSCREEN_UNKNOWN3 =  "02 00 50 FF FF 80 00 05 0D E2";
 
 // Heater commands (Touchscreen 0x0050 -> All Heaters 0x007F), sent as a pair
 // whenever the Touchscreen switches the heater. See PROTOCOL.md commands `0x1A`
@@ -582,7 +581,7 @@ static bool handle_channel_count(const uint8_t *data, int len, const uint8_t *pa
 static bool handle_channel_category(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
 static bool handle_channel_light_zone(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
 static bool handle_valve_state(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
-static bool handle_touchscreen_unknown3(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
+static bool handle_touchscreen_activation_ack(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
 static bool handle_heater1_state(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
 static bool handle_separate_pool_spa_modes(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
 static bool handle_mode_register(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
@@ -2181,11 +2180,11 @@ static bool handle_unknown(
 }
 
 /**
- * Handler: Touchscreen unknown broadcast (CMD 0x05)
- * Invariant across all captures: data byte always 0x00 or 0x01.
- * Silenced here to avoid spurious "Unhandled" warnings.
+ * Handler: Touchscreen activation ack (CMD 0x05)
+ * Sent just before the mode/channel broadcasts that follow a mode or
+ * favourite activation. Log-only; the data byte is always 0x00 or 0x01.
  */
-static bool handle_touchscreen_unknown3(
+static bool handle_touchscreen_activation_ack(
     const uint8_t *data, int len,
     const uint8_t *payload, int payload_len,
     const char *addr_info,
@@ -2195,11 +2194,11 @@ static bool handle_touchscreen_unknown3(
     // PROTOCOL.md 0x05: byte 10 is observed only as 0x00 or 0x01. Flag anything
     // else (unconfirmed whether it is a fixed ack sentinel or a flags field).
     if (payload_len > 0 && ack > 0x01) {
-        ESP_LOGW(TAG, "%s Touchscreen unknown (CMD 0x05) - UNEXPECTED VALUE: 0x%02X (expected 0x00|0x01)",
+        ESP_LOGW(TAG, "%s Touchscreen activation ack (CMD 0x05) - UNEXPECTED VALUE: 0x%02X (expected 0x00|0x01)",
                  addr_info, ack);
         record_undocumented(data, len);
     } else {
-        ESP_LOGI(TAG, "%s Touchscreen unknown (CMD 0x05): 0x%02X", addr_info, ack);
+        ESP_LOGI(TAG, "%s Touchscreen activation ack (CMD 0x05): 0x%02X", addr_info, ack);
     }
     return true;
 }
@@ -4906,6 +4905,12 @@ static bool dispatch_message(
         return handle_set_channel_state(data, len, payload, payload_len, addr_info, ctx);
     }
 
+    // Touchscreen activation ack (CMD 0x05) — dispatched on the CMD byte
+    // alone; only the Touchscreen (0x0050) observed sending it so far
+    if (cmd == 0x05) {
+        return handle_touchscreen_activation_ack(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Mode (CMD 0x14) — dispatched on the CMD byte alone; only the
     // Touchscreen (0x0050) observed sending it so far
     if (cmd == 0x14) {
@@ -5154,10 +5159,6 @@ static bool dispatch_message(
 
     if (match_pattern(data, len, MSG_TYPE_HEATER_TARGET_STATE)) {
         return handle_heater_target_state(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    if (match_pattern(data, len, MSG_TYPE_TOUCHSCREEN_UNKNOWN3)) {
-        return handle_touchscreen_unknown3(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // Viron Pump Telemetry (0x00A0) messages

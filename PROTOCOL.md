@@ -303,7 +303,7 @@ Single-byte broadcast emitted by the Touchscreen (`0x0050`) immediately after a 
 
 **Notes:**
 
-- Decoded in code by `handle_touchscreen_unknown3` — log-only, no `pool_state` update. Any byte-10 value other than `0x00`/`0x01` is recorded as an "undocumented" entry on the Unknown Messages page.
+- Decoded in code by `handle_touchscreen_activation_ack` — log-only, no `pool_state` update. Any byte-10 value other than `0x00`/`0x01` is recorded as an "undocumented" entry on the Unknown Messages page.
 - Triggered by [0x2A Favourite Control Command](#0x2a--favourite-control-command-); see that section for the full activation sequence.
 - Status ⚠️ because the meaning of the constants `0x00` and `0x01` is unconfirmed — it could be a fixed "ack" sentinel or a single-value-observed flags field.
 
