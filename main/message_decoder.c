@@ -104,7 +104,6 @@ static bool match_pattern(const uint8_t *data, int data_len, const char *pattern
 static const char *MSG_TYPE_TEMP_SETTING =          "02 00 50 FF FF 80 00 17 10 F7";
 static const char *MSG_TYPE_CONFIG =                "02 00 50 FF FF 80 00 26 0E 04";
 static const char *MSG_TYPE_CHANNELS =              "02 00 50 00 6F 80 00 0D 0D 5B";
-static const char *MSG_TYPE_CHANNEL_STATUS =        "02 00 50 FF FF 80 00 0B 25 00";
 
 // Heater commands (Touchscreen 0x0050 -> All Heaters 0x007F), sent as a pair
 // whenever the Touchscreen switches the heater. See PROTOCOL.md commands `0x1A`
@@ -4397,8 +4396,9 @@ static bool handle_valve_sync(
 }
 
 /**
- * Handler: Channel status message (most complex handler)
- * Pattern: "02 00 50 FF FF 80 00 0B 25 00"
+ * Handler: Channel status (CMD 0x0B) — type, state and active flag for
+ * every channel. Channels past the end of a short payload are logged as
+ * Unused and left unchanged.
  */
 static bool handle_channel_status(
     const uint8_t *data, int len,
@@ -4898,6 +4898,12 @@ static bool dispatch_message(
         return handle_set_channel_state(data, len, payload, payload_len, addr_info, ctx);
     }
 
+    // Channel status (CMD 0x0B) — dispatched on the CMD byte alone; only the
+    // Touchscreen (0x0050) observed sending it so far
+    if (cmd == 0x0B) {
+        return handle_channel_status(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Touchscreen activation ack (CMD 0x05) — dispatched on the CMD byte
     // alone; only the Touchscreen (0x0050) observed sending it so far
     if (cmd == 0x05) {
@@ -5137,10 +5143,6 @@ static bool dispatch_message(
     // Operational messages
     if (match_pattern(data, len, MSG_TYPE_CHANNELS)) {
         return handle_channels(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    if (match_pattern(data, len, MSG_TYPE_CHANNEL_STATUS)) {
-        return handle_channel_status(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // Temperature messages
