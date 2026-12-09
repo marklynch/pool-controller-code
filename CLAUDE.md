@@ -27,7 +27,7 @@ Requires ESP-IDF v5.5+ with environment sourced (`. $IDF_PATH/export.sh`).
 - **wifi_provisioning.c/.h**: WiFi station lifecycle, reconnect backoff, mDNS, HTTP server startup, and the rescue portal. A supervisor task owns portal start/stop, since switching WiFi mode from the event-loop task can wedge it
 - **bus.c/.h**: UART bus interface — init, read, and hex-string send (`bus_init`, `bus_read`, `bus_send_message`). Sends wait for a quiet bus (listen-before-talk: a short silence after a frame's `0x03` end byte, a longer one otherwise, so a device pausing mid-frame isn't talked over), then verify their own echo and back off/retry on a collision
 - **tcp_bridge.c/.h**: Bus reader/decoder task plus the TCP server (port 7373) that bridges it to/from a network client. The server is off by default (NVS `tcp_bridge/enabled`, switched on the Device page); turning it off closes only the listener and client, never the bus reading. The `_pool-bridge._tcp` mDNS advert follows the setting (`wifi_mdns_set_bridge_advertised`)
-- **message_decoder.c/.h**: Pattern-matching decoder for protocol messages
+- **message_decoder.c/.h**: Protocol decoder: dispatches each frame on its command byte to a handler that validates the payload, updates pool state and publishes
 - **pool_state.c/.h**: Global pool state structure and definitions
 - **channel_states.c**: Channel state name table (CMD 0x0B code space), shared by the decoder, the web UI and the MQTT pump-mode select
 - **filter_pump_type.c/.h**: Learns whether the Filter channel drives a single- or multi-speed pump, from the states CMD 0x0B reports for it, and persists the answer in NVS. Decides the pump-mode select's MQTT option list
@@ -54,7 +54,7 @@ Requires ESP-IDF v5.5+ with environment sourced (`. $IDF_PATH/export.sh`).
 - **WiFi Provisioning**: Rescue portal (SoftAP) with web-based credential configuration at http://192.168.4.1. Runs in APSTA alongside a still-retrying station and is torn down once that connects, so it is never a terminal state. Raised when no credentials are stored, or after the grace period in `config.h` (shorter when the AP actively rejects the credentials)
 - **Bus Interface**: 9600 baud on GPIO1 (RX) / GPIO2 (TX), TX inverted for transistor-based bus interface; encapsulated in `bus.c`
 - **TCP Bridge**: Port 7373, off by default (enable on the Device page), mirrors the log output to clients (each bus frame appears in the decoder's `RX MSG` line), accepts hex string commands from clients
-- **Protocol Decoder**: Pattern-matching decoder using `memcmp()` for known message types
+- **Protocol Decoder**: Dispatches on the command byte (`data[7]`); handlers validate their own payload
 - **MQTT Integration**: Publishes pool state to Home Assistant, supports discovery and commands
 - **HTTP API**: Web interface for status viewing and configuration
 - **RGB LED**: WS2812 status indication (purple=unconfigured, yellow=connected, flashing for RX/TX)
@@ -72,14 +72,18 @@ LED configuration in `led_helper.c`:
 
 The full protocol description is in the `PROTOCOL.md` file.
 
-Message patterns are defined as byte arrays in `message_decoder.c` (e.g., `MSG_TYPE_TEMP_SETTING[]`). The `decode_message()` function uses `memcmp()` to match incoming data against known patterns, updates pool state, and publishes to MQTT.
+`dispatch_message()` in `message_decoder.c` routes every frame on its command byte (`data[7]`) alone. It does not check the source, destination, LEN or frame type: the handler validates the payload. Register data (CMD 0x38) is routed on to a handler by `(reg_id, slot)` through the `REGISTER_HANDLERS` table.
 
 To add a new message decoder:
-1. Define the pattern as a `static const uint8_t[]` in `message_decoder.c`
-2. Add a matching case in `decode_message()` using `memcmp()`
-3. Extract relevant fields and update `pool_state_t` structure (protected by mutex)
-4. Optionally publish state changes via `mqtt_publish_*()`
-5. Return `true` if decoded (suppresses raw hex output), `false` otherwise
+1. Write a handler `static bool handle_xxx(data, len, payload, payload_len, addr_info, ctx)` in `message_decoder.c`
+2. Add an `if (cmd == 0xNN)` branch for it in `dispatch_message()`
+3. In the handler, check `payload_len` before reading the payload, and pass any value outside the documented range to `record_undocumented()` (outside the state lock)
+4. Extract the fields and update `pool_state_t` under the state mutex (`state_lock`/`state_unlock`)
+5. Optionally publish state changes via `mqtt_publish_*()`
+6. Return `true` if decoded, `false` if the frame can't be decoded (it is then counted and recorded as unhandled)
+7. Add a sample to `test/samples/` so the replay test covers it; the replay test compares the decoder's log lines exactly, so changing a log line means updating the samples that contain it
+
+When the payload layout and meaning depend on the sender, route by source address in a small router, as `handle_device_status()` (CMD 0x12) and `handle_temp_settings()` (CMD 0x17) do. When only the layout differs and the meaning is the same, choose by `payload_len` in the handler, as `handle_temp_reading()` (CMD 0x16) and `handle_pump_speed()` (CMD 0x3B) do.
 
 ## Module Dependencies
 
