@@ -166,7 +166,6 @@ static const char *MSG_TYPE_ICI_HEATER_TEMP_SETTING = "02 00 74 FF FF 80 00 17 0
 // A0 Viron Pump Telemetry
 static const char *MSG_TYPE_PUMP_SPEED =              "02 00 A0 FF FF 80 00 3B 0E 69";
 static const char *MSG_TYPE_PUMP_SPEED_V2 =           "02 00 A0 FF FF 80 00 3B 10 6B";
-static const char *MSG_TYPE_PUMP_BUTTONS =            "02 00 A0 FF FF 80 00 1B 0D 48";
 
 // ======================================================
 // Lookup tables and constants
@@ -4979,6 +4978,12 @@ static bool dispatch_message(
         }
     }
 
+    // Pump button activity (CMD 0x1B) — dispatched on the CMD byte alone;
+    // only the Viron XT Pump (0x00A0) observed sending it so far
+    if (cmd == 0x1B) {
+        return handle_pump_buttons(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Safety Backwash broadcast (CMD 0x1C) — sent by the VX 11S v3
     // (0x0081). See PROTOCOL.md command `0x1C`.
     if (cmd == 0x1C) {
@@ -5165,10 +5170,6 @@ static bool dispatch_message(
     if (match_pattern(data, len, MSG_TYPE_PUMP_SPEED) ||
         match_pattern(data, len, MSG_TYPE_PUMP_SPEED_V2)) {
         return handle_pump_speed(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    if (match_pattern(data, len, MSG_TYPE_PUMP_BUTTONS)) {
-        return handle_pump_buttons(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // No handler matched - log as unknown
