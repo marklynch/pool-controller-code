@@ -104,10 +104,6 @@ static bool match_pattern(const uint8_t *data, int data_len, const char *pattern
 static const char *MSG_TYPE_TEMP_SETTING =          "02 00 50 FF FF 80 00 17 10 F7";
 static const char *MSG_TYPE_CHANNELS =              "02 00 50 00 6F 80 00 0D 0D 5B";
 
-// Heater toggle command (Touchscreen 0x0050 -> All Heaters 0x007F). See
-// PROTOCOL.md command `0x1A`.
-static const char *MSG_TYPE_HEATER_TOGGLE_CMD =     "02 00 50 00 7F 00 00 1A 0B F6";
-
 // Water temperature reading (CMD 0x16) is dispatched source-agnostically in
 // dispatch_message() — see PROTOCOL.md command `0x16`. Observed from the
 // Connect 8/10 Controller (0x0062, LEN 0x0E, 2-byte payload temp1+temp2),
@@ -3295,7 +3291,8 @@ static bool handle_light_resync(
  *
  * Zero-payload unicast from the Touchscreen (0x0050) to All Heaters (0x007F)
  * that switches the heater to its other on/off state. The heater answers with
- * its own CMD 0x12 status, which is what updates state.
+ * its own CMD 0x12 status, which is what updates state. Only the form with no
+ * payload has been seen; a 0x1A carrying data is flagged as undocumented.
  */
 static bool handle_heater_toggle_cmd(
     const uint8_t *data, int len,
@@ -3303,14 +3300,14 @@ static bool handle_heater_toggle_cmd(
     const char *addr_info,
     message_decoder_context_t *ctx)
 {
-    ESP_LOGI(TAG, "%s Heater toggle command", addr_info);
+    if (payload_len > 0) {
+        ESP_LOGW(TAG, "%s Heater toggle command - unexpected payload (%d bytes)",
+                 addr_info, payload_len);
+        record_undocumented(data, len);
+        return true;
+    }
 
-    // No payload check here, deliberately: a 0x1A that matches the pattern is
-    // byte-for-byte identical every time. The pattern pins bytes 0-9, framing
-    // slices the frame at the LEN byte (which the pattern pins to 0x0B) and
-    // requires the last byte to be ETX, so there is no byte left to vary. Any
-    // 0x1A that differs fails the pattern and is recorded as UNHANDLED by
-    // decode_message instead.
+    ESP_LOGI(TAG, "%s Heater toggle command", addr_info);
     return true;
 }
 
@@ -5144,6 +5141,12 @@ static bool dispatch_message(
         return handle_heater_target_state(data, len, payload, payload_len, addr_info, ctx);
     }
 
+    // Heater toggle command (CMD 0x1A) — dispatched on the CMD byte alone;
+    // only the Touchscreen (0x0050), to All Heaters (0x007F), observed sending it
+    if (cmd == 0x1A) {
+        return handle_heater_toggle_cmd(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Operational messages
     if (match_pattern(data, len, MSG_TYPE_CHANNELS)) {
         return handle_channels(data, len, payload, payload_len, addr_info, ctx);
@@ -5160,10 +5163,6 @@ static bool dispatch_message(
         match_pattern(data, len, MSG_TYPE_HINRG_HEATER_TEMP_SETTING) || 
         match_pattern(data, len, MSG_TYPE_ICI_HEATER_TEMP_SETTING)) {
         return handle_heater_temp_setting(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    if (match_pattern(data, len, MSG_TYPE_HEATER_TOGGLE_CMD)) {
-        return handle_heater_toggle_cmd(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // Viron Pump Telemetry (0x00A0) messages
