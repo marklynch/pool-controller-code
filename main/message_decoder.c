@@ -106,7 +106,6 @@ static const char *MSG_TYPE_CONFIG =                "02 00 50 FF FF 80 00 26 0E 
 static const char *MSG_TYPE_CHANNELS =              "02 00 50 00 6F 80 00 0D 0D 5B";
 static const char *MSG_TYPE_CHANNEL_STATUS =        "02 00 50 FF FF 80 00 0B 25 00";
 static const char *MSG_TYPE_LIGHT_CONFIG =          "02 00 50 FF FF 80 00 06 0E E4";
-static const char *MSG_TYPE_CONTROLLER_TIME =       "02 00 50 FF FF 80 00 FD 0F DC";
 static const char *MSG_TYPE_TOUCHSCREEN_UNKNOWN3 =  "02 00 50 FF FF 80 00 05 0D E2";
 
 // Heater commands (Touchscreen 0x0050 -> All Heaters 0x007F), sent as a pair
@@ -2010,8 +2009,7 @@ static bool handle_config(
 }
 
 /**
- * Handler: Controller time/clock message
- * Pattern: "02 00 50 FF FF 80 00 FD 0F DC"
+ * Handler: Controller day/time (CMD 0xFD) — Touchscreen clock broadcast.
  */
 static bool handle_controller_time(
     const uint8_t *data, int len,
@@ -5109,6 +5107,12 @@ static bool dispatch_message(
         return handle_solar_status_broadcast(data, len, payload, payload_len, addr_info, ctx);
     }
 
+    // Controller day/time (CMD 0xFD) — dispatched on the CMD byte alone;
+    // only the Touchscreen (0x0050) observed sending it so far
+    if (cmd == 0xFD) {
+        return handle_controller_time(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Configuration messages
     if (match_pattern(data, len, MSG_TYPE_LIGHT_CONFIG)) {
         return handle_light_config(data, len, payload, payload_len, addr_info, ctx);
@@ -5142,11 +5146,6 @@ static bool dispatch_message(
         match_pattern(data, len, MSG_TYPE_HINRG_HEATER_TEMP_SETTING) || 
         match_pattern(data, len, MSG_TYPE_ICI_HEATER_TEMP_SETTING)) {
         return handle_heater_temp_setting(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Controller info messages
-    if (match_pattern(data, len, MSG_TYPE_CONTROLLER_TIME)) {
-        return handle_controller_time(data, len, payload, payload_len, addr_info, ctx);
     }
 
     if (match_pattern(data, len, MSG_TYPE_HEATER_TOGGLE_CMD)) {
