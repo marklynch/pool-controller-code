@@ -118,9 +118,6 @@ static const char *MSG_TYPE_HEATER_TARGET_STATE =    "02 00 50 00 7F 80 00 41 0E
 // and the heater devices — Genus 0x0070, Viron 0x0071, HiNRG 0x0072 and
 // ICI 0x0074 (LEN 0x0D, 1-byte payload temp1 only).
 
-// 62 Connect 8/10 Controller
-static const char *MSG_TYPE_CONTROLLER_UNKNOWN2B =  "02 00 62 00 50 80 00 2B 0E 6D";
-
 // 70 Genus Heater (Active i25 Evo)
 static const char *MSG_TYPE_GENUS_HEATER_TEMP_SETTING = "02 00 70 FF FF 80 00 17 0E 15";
 
@@ -4696,7 +4693,6 @@ static bool handle_vx11s_backwash(
 
 /**
  * Handler: Connect 8/10 Controller -> Touchscreen heartbeat (CMD 0x2B)
- * Pattern: "02 00 62 00 50 80 00 2B 0E 6D"
  *
  * Unicast from the controller (0x0062) directly to the Touchscreen (0x0050)
  * roughly every 60 s. Purpose unknown; the 2-byte payload is 02 00 in every
@@ -5028,6 +5024,12 @@ static bool dispatch_message(
         return handle_favourite_control_cmd(data, len, payload, payload_len, addr_info, ctx);
     }
 
+    // Controller heartbeat (CMD 0x2B) — dispatched on the CMD byte alone;
+    // only the Connect 8/10 (0x0062) observed sending it so far
+    if (cmd == 0x2B) {
+        return handle_controller_heartbeat(data, len, payload, payload_len, addr_info, ctx);
+    }
+
     // Register read request (CMD 0x39) — source-agnostic. Observed from the
     // Internet Gateway (0x00F0) and the Genus Heater (0x0070); same
     // `{reg_id, slot_id}` payload from either source.
@@ -5144,10 +5146,6 @@ static bool dispatch_message(
     // Temperature messages
     if (match_pattern(data, len, MSG_TYPE_TEMP_SETTING)) {
         return handle_temp_setting(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    if (match_pattern(data, len, MSG_TYPE_CONTROLLER_UNKNOWN2B)) {
-        return handle_controller_heartbeat(data, len, payload, payload_len, addr_info, ctx);
     }
 
     // Heater temperature setting messages
