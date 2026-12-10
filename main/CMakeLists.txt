@@ -56,3 +56,7 @@ idf_component_register(
         mdns
         json
 )
+
+# CMD_TABLE in message_decoder.c is indexed by command byte with designated
+# initializers: a duplicate row would silently replace the first.
+set_source_files_properties(message_decoder.c PROPERTIES COMPILE_OPTIONS "-Werror=override-init")

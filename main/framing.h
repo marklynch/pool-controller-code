@@ -6,7 +6,11 @@
 #include <stddef.h>
 #include "config.h"
 
+#define FRAMING_START_BYTE             0x02  // First byte of every frame
 #define FRAMING_END_BYTE               0x03  // Last byte of every frame
+#define FRAMING_PAYLOAD_OFFSET         10    // First payload byte, after the 10-byte header
+#define FRAMING_NO_DATA_LEN            11    // A frame with no data: header + END, exactly
+#define FRAMING_MIN_DATA_LEN           12    // A frame with data: header + data checksum + END, plus payload
 
 typedef enum {
     FRAMING_NEED_MORE_DATA,        // incomplete, wait for more bytes
@@ -46,7 +50,6 @@ framing_packet_type_t framing_classify_packet(uint8_t frame_type_hi, uint8_t fra
 #define FRAMING_CMD_REGISTER_WRITE     0x3A
 #define FRAMING_SECRET_REG_ID          0xD1
 #define FRAMING_SECRET_SLOT            0x07
-#define FRAMING_PAYLOAD_OFFSET         10    // First payload byte; the register write's register ID
 #define FRAMING_SECRET_VALUE_OFFSET    12    // First value byte, after register ID and slot
 
 /**

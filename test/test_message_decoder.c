@@ -131,59 +131,6 @@ static bool decode_test_frame(uint8_t source, uint8_t command,
     } while(0)
 
 /**
- * Test: Checksum verification with valid message
- */
-void test_checksum_valid(void)
-{
-    // Simple mode message with valid checksum
-    // Checksum is the sum of data bytes (byte 10 only in this case)
-    uint8_t msg[] = {
-        0x02,               // Start
-        0x00, 0x50,         // Source: Controller
-        0xFF, 0xFF,         // Dest: Broadcast
-        0x80, 0x00,         // Control
-        0x14, 0x0D, 0xF1,   // Command (Mode message)
-        0x01,               // Byte 10: Data (Mode = Pool)
-        0x01,               // Byte 11: Checksum (sum of byte 10 = 0x01)
-        0x03                // Byte 12: End
-    };
-
-    bool result = verify_message_checksum(msg, sizeof(msg));
-    TEST_ASSERT(result, "Valid checksum should pass verification");
-}
-
-/**
- * Test: Checksum verification with invalid message
- */
-void test_checksum_invalid(void)
-{
-    uint8_t msg[] = {
-        0x02,               // Start
-        0x00, 0x50,         // Source: Controller
-        0xFF, 0xFF,         // Dest: Broadcast
-        0x80, 0x00,         // Control
-        0x14, 0x0D, 0xF1,   // Command
-        0x01,               // Data
-        0x00,               // Wrong checksum (should be 0xF2)
-        0x03                // End
-    };
-
-    bool result = verify_message_checksum(msg, sizeof(msg));
-    TEST_ASSERT(!result, "Invalid checksum should fail verification");
-}
-
-/**
- * Test: Checksum with message too short
- */
-void test_checksum_too_short(void)
-{
-    uint8_t msg[] = {0x02, 0x00, 0x03};  // Too short
-
-    bool result = verify_message_checksum(msg, sizeof(msg));
-    TEST_ASSERT(!result, "Message too short should fail verification");
-}
-
-/**
  * Test: Mode message decoding (Spa mode)
  */
 void test_decode_mode_spa(void)
@@ -2590,14 +2537,8 @@ int main(void)
     printf("  Message Decoder Unit Tests\n");
     printf("======================================\n\n");
 
-    // Checksum tests
-    printf("--- Checksum Tests ---\n");
-    test_checksum_valid();
-    test_checksum_invalid();
-    test_checksum_too_short();
-
     // Message decoding tests
-    printf("\n--- Message Decoding Tests ---\n");
+    printf("--- Message Decoding Tests ---\n");
     test_decode_mode_spa();
     test_decode_mode_pool();
     test_decode_temperature_setting();
