@@ -51,6 +51,12 @@ static inline void record_undocumented(const uint8_t *data, int len)
     unknown_buffer_record(data, len, UNKNOWN_REASON_UNDOCUMENTED_PAYLOAD);
 }
 
+// Source address of a frame (bytes 1-2, big-endian), e.g. 0x0050.
+static inline uint16_t frame_src(const uint8_t *data)
+{
+    return ((uint16_t)data[1] << 8) | data[2];
+}
+
 // Big enough for any frame or payload as hex: "XX " per byte plus the NUL.
 #define HEX_BUF_SIZE (3 * BUS_MESSAGE_MAX_SIZE + 1)
 
@@ -4568,13 +4574,12 @@ bool decode_message(const uint8_t *data, int len, message_decoder_context_t *ctx
     }
 
     // Classify by frame type bytes (5-6) to get the right minimum length: a
-    // frame with no data is exactly the 10-byte header + end byte (11), with no
-    // data-checksum byte; a frame with data always carries that extra byte too,
-    // so its minimum is 12. See framing.c for the same classification at the
-    // reassembly layer.
+    // frame with no data is exactly the 10-byte header + end byte, with no
+    // data-checksum byte; a frame with data always carries that extra byte
+    // too. See framing.c for the same classification at the reassembly layer.
     framing_packet_type_t packet_type = framing_classify_packet(data[5], data[6]);
-    int min_len = (packet_type == FRAME_NO_DATA) ? 11 : 12;
-    if (len < min_len || data[0] != 0x02 || data[len - 1] != 0x03) {
+    int min_len = (packet_type == FRAME_NO_DATA) ? FRAMING_NO_DATA_LEN : FRAMING_MIN_DATA_LEN;
+    if (len < min_len || data[0] != FRAMING_START_BYTE || data[len - 1] != FRAMING_END_BYTE) {
         unknown_buffer_record(data, len, UNKNOWN_REASON_BAD_FRAMING);
         return false;
     }
@@ -4584,8 +4589,8 @@ bool decode_message(const uint8_t *data, int len, message_decoder_context_t *ctx
     // Extract data payload section (bytes 10 to len-3)
     // Message format: [START=0][SRC=1-2][DST=3-4][FRAME_TYPE=5-6][CMD=7][LEN=8][HDR_CHK=9][DATA=10...][DATA_CHK=len-2][END=len-1]
     // A frame with no data has no payload and no data-checksum byte.
-    const uint8_t *payload = &data[10];
-    int payload_len = (packet_type == FRAME_NO_DATA) ? 0 : len - 12;  // len - (10 header bytes + data checksum + end)
+    const uint8_t *payload = &data[FRAMING_PAYLOAD_OFFSET];
+    int payload_len = (packet_type == FRAME_NO_DATA) ? 0 : len - FRAMING_MIN_DATA_LEN;
 
     // Extract source and destination addresses
     uint8_t src_hi = data[1], src_lo = data[2];
@@ -4647,7 +4652,7 @@ static bool handle_device_status(
     const char *addr_info,
     message_decoder_context_t *ctx)
 {
-    uint16_t src = ((uint16_t)data[1] << 8) | data[2];
+    uint16_t src = frame_src(data);
 
     switch (src) {
         case 0x0050:  // Touchscreen
@@ -4801,7 +4806,7 @@ static bool handle_temp_settings(
     const char *addr_info,
     message_decoder_context_t *ctx)
 {
-    uint16_t src = ((uint16_t)data[1] << 8) | data[2];
+    uint16_t src = frame_src(data);
 
     if (src == TEMP_SETTINGS_SRC_TOUCHSCREEN) {
         return handle_temp_setting(data, len, payload, payload_len, addr_info, ctx);

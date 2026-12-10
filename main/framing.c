@@ -113,15 +113,15 @@ framing_result_t framing_process_next(framing_buffer_t *fb, uint8_t *out_frame, 
 
     // Need at least minimum message: START + SRC + DST + FRAME_TYPE + CMD + LEN + HCHK + END = 11 bytes
     // (the smallest valid frame has zero payload bytes and no separate data
-    // checksum byte - see the msg_len == 11 special case below)
-    if (fb->len < 11) {
+    // checksum byte - see the FRAMING_NO_DATA_LEN case below)
+    if (fb->len < FRAMING_NO_DATA_LEN) {
         return FRAMING_NEED_MORE_DATA;
     }
 
-    // Find start byte (0x02)
+    // Find start byte
     int start_idx = -1;
     for (int i = 0; i < fb->len; i++) {
-        if (fb->buffer[i] == 0x02) {
+        if (fb->buffer[i] == FRAMING_START_BYTE) {
             start_idx = i;
             break;
         }
@@ -193,14 +193,14 @@ framing_result_t framing_process_next(framing_buffer_t *fb, uint8_t *out_frame, 
     // payload).
     int msg_len = fb->buffer[8];
     if (packet_type == FRAME_NO_DATA) {
-        if (msg_len != 11) {
+        if (msg_len != FRAMING_NO_DATA_LEN) {
             ESP_LOGW(TAG, "Invalid length field for frame with no data: 0x%02X (%d), expected 0x0B (11), resyncing by 1 byte",
                      msg_len, msg_len);
             framing_resync_one_byte(fb, out_frame, out_len, MIN(fb->len, FRAMING_HEADER_CAPTURE_LEN));
             return FRAMING_BAD_LENGTH;
         }
     } else {
-        if (msg_len < 12 || msg_len > BUS_MESSAGE_MAX_SIZE) {
+        if (msg_len < FRAMING_MIN_DATA_LEN || msg_len > BUS_MESSAGE_MAX_SIZE) {
             ESP_LOGW(TAG, "Invalid length field for frame with data: 0x%02X (%d), expected >= 0x0C (12), resyncing by 1 byte",
                      msg_len, msg_len);
             framing_resync_one_byte(fb, out_frame, out_len, MIN(fb->len, FRAMING_HEADER_CAPTURE_LEN));
