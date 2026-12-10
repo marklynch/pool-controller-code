@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed the timer register's "extra unknown byte(s)" warning showing only the first 20 or so extra bytes; it now shows them all
 - Fixed the Home Assistant "Service Mode" binary sensor sometimes never appearing, or showing a stale state. If service mode was decoded before MQTT connected, or changed while MQTT was down, the discovery message and state were dropped but still counted as sent, so they weren't sent again until service mode next changed. They are now held back until MQTT is connected
 ### Removed
+- Removed the `checkdata.py` and `check_byte_relationship.py` capture-analysis scripts, which were built on an early, incorrect reading of the frame layout (bytes 8 and 9 are LEN and the header checksum) and are superseded by the decoder's unhandled-message log and the replay tests
 ### Deprecated
 ### Security
 
