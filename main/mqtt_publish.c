@@ -14,6 +14,10 @@
 
 static const char *TAG = "MQTT_PUBLISH";
 
+// Everything from here to s_channel_discovery_name records what has been
+// published. All of it starts zeroed, and mqtt_publish_forget() must zero each
+// one again, so add any new record of what was sent there too.
+
 // Last published state (for change detection) - using pool_state_t as single source of truth
 static pool_state_t s_last_published_state = {0};
 
@@ -76,6 +80,85 @@ static bool s_pump_discovery_with_power;
 // already used); HA updates the entity's label in place rather than forking
 // a new one.
 static char s_channel_discovery_name[MAX_CHANNELS][32];
+
+// mqtt_client_connect_count() as of the last resync
+static unsigned s_resync_connect_count;
+
+void mqtt_publish_forget(void)
+{
+    memset(&s_last_published_state, 0, sizeof(s_last_published_state));
+    memset(&s_discovery_published, 0, sizeof(s_discovery_published));
+    memset(s_temp_null_published, 0, sizeof(s_temp_null_published));
+    memset(s_light_discovery_type, 0, sizeof(s_light_discovery_type));
+    memset(s_power_fields_published, 0, sizeof(s_power_fields_published));
+    memset(s_last_configured_watts, 0, sizeof(s_last_configured_watts));
+    memset(s_last_power_watts_valid, 0, sizeof(s_last_power_watts_valid));
+    s_last_filter_pump_type = FILTER_PUMP_TYPE_UNKNOWN;
+    memset(s_channel_discovery_type, 0, sizeof(s_channel_discovery_type));
+    memset(s_last_power_watts, 0, sizeof(s_last_power_watts));
+    s_pump_discovery_with_power = false;
+    memset(s_channel_discovery_name, 0, sizeof(s_channel_discovery_name));
+}
+
+// Publish every entity the state holds, with the same conditions the decoder
+// applies when it publishes them. Device-level discovery (mode, favourite,
+// update and the buttons) is sent by mqtt_publish_discovery() on connect.
+static void republish_all(const pool_state_t *state)
+{
+    if (state->mode_valid) {
+        mqtt_publish_mode(state);
+    }
+    for (int i = 0; i < MAX_HEATERS; i++) {
+        bool known;
+        if (heater_configured(state, i, &known)) {
+            mqtt_publish_heater_config(state, i);
+        }
+    }
+    for (int i = 0; i < MAX_CHANNELS; i++) {
+        if (state->channels[i].configured) {
+            mqtt_publish_channel(state, i + 1);
+        }
+    }
+    for (int i = 0; i < MAX_LIGHT_ZONES; i++) {
+        if (state->lighting[i].configured) {
+            mqtt_publish_light(state, i + 1);
+        }
+    }
+    for (int i = 0; i < MAX_VALVE_SLOTS; i++) {
+        if (state->valves[i].configured) {
+            mqtt_publish_valve(state, i + 1);
+        }
+    }
+    for (int i = 0; i < state->num_seen_devices; i++) {
+        const seen_device_t *d = &state->seen_devices[i];
+        if (d->has_temp_sensors) {
+            mqtt_publish_temperature_reading(state, i, 1);
+            if (!d->single_sensor_source) {
+                mqtt_publish_temperature_reading(state, i, 2);
+            }
+        }
+    }
+    if (state->pump_speed_valid || state->pump_power_watts_valid) {
+        mqtt_publish_pump(state);
+    }
+    mqtt_publish_chlorinator(state);
+    mqtt_publish_service_mode(state);
+    mqtt_publish_backwash(state);
+    mqtt_publish_favourite(state);
+}
+
+void mqtt_publish_resync(const pool_state_t *current_state)
+{
+    unsigned connects = mqtt_client_connect_count();
+    if (connects == s_resync_connect_count) {
+        return;
+    }
+    s_resync_connect_count = connects;
+
+    ESP_LOGI(TAG, "MQTT connected - republishing all state");
+    mqtt_publish_forget();
+    republish_all(current_state);
+}
 
 // ======================================================
 // Setpoint and Temperature Publishing
@@ -141,7 +224,6 @@ void mqtt_publish_heater_setpoints(const pool_state_t *current_state, int index)
 
 void mqtt_publish_temperature_reading(const pool_state_t *current_state, int dev_idx, uint8_t sensor_index)
 {
-    if (!mqtt_client_is_connected()) return;
     if (dev_idx < 0 || dev_idx >= current_state->num_seen_devices) return;
     if (sensor_index < 1 || sensor_index > 2) return;
 
@@ -908,7 +990,6 @@ void mqtt_publish_chlorinator(const pool_state_t *current_state)
 
 void mqtt_publish_pump(const pool_state_t *current_state)
 {
-    if (!mqtt_client_is_connected()) return;
     ESP_LOGD(TAG, "mqtt_publish_pump: speed_rpm=%d valid=%d",
              current_state->pump_speed, current_state->pump_speed_valid);
 
@@ -987,8 +1068,6 @@ void mqtt_publish_pump_energy(double energy_kwh)
 
 void mqtt_publish_service_mode(const pool_state_t *current_state)
 {
-    if (!mqtt_client_is_connected()) return;
-
     // Check if anything changed
     if (s_last_published_state.service_mode_valid == current_state->service_mode_valid &&
         s_last_published_state.service_mode == current_state->service_mode) {
@@ -1023,8 +1102,6 @@ void mqtt_publish_service_mode(const pool_state_t *current_state)
 
 void mqtt_publish_backwash(const pool_state_t *current_state)
 {
-    if (!mqtt_client_is_connected()) return;
-
     if (s_last_published_state.backwash_valid == current_state->backwash_valid &&
         s_last_published_state.backwash_active == current_state->backwash_active) {
         return;  // No change, skip publish

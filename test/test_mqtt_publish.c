@@ -4,10 +4,8 @@
 #include "../main/mqtt_publish.h"
 #include "../main/mqtt_poolclient.h"
 
-static bool connected = true;
 static unsigned count, discoveries;
 static char topics[16][160], payloads[16][128];
-bool mqtt_client_is_connected(void) { return connected; }
 void mqtt_get_device_id(char *out, size_t size) { snprintf(out, size, "test"); }
 const char *get_device_slug(uint8_t hi, uint8_t lo, char *out, size_t size)
 {
@@ -98,10 +96,14 @@ int main(void)
     mqtt_publish_backwash(&state);
     assert(count == 14 && discoveries == 4 && strcmp(payloads[13], "OFF") == 0);
 
-    connected = false;
+    /* Forgetting (as a resync does after each MQTT connect) makes the next
+     * call of each publisher send its discovery and state again, unchanged
+     * or not. */
+    mqtt_publish_forget();
+    mqtt_publish_backwash(&state);
+    assert(count == 15 && discoveries == 5 && strcmp(payloads[14], "OFF") == 0);
     mqtt_publish_temperature_reading(&state, 0, 1);
-    mqtt_publish_pump(&state);
-    assert(count == 14);
-    puts("MQTT publisher: independent sensors, unchanged samples, not-connected nulls, Safety Backwash and disconnect passed");
+    assert(count == 16 && discoveries == 6);
+    puts("MQTT publisher: independent sensors, unchanged samples, not-connected nulls, Safety Backwash and forget passed");
     return 0;
 }

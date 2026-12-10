@@ -5,6 +5,17 @@
 #include <stdbool.h>
 #include "pool_state.h"
 
+// Publishers skip what they last sent, and only send an entity's discovery
+// once. A publish is dropped while MQTT is down, so after each (re)connect
+// the bus task calls mqtt_publish_resync(), which forgets what was sent and
+// republishes discovery and state for everything in `current_state`. Returns
+// at once when there has been no connect since the last call. Bus task only.
+void mqtt_publish_resync(const pool_state_t *current_state);
+
+// Forget everything published, so each publisher's next call sends its
+// discovery and state again.
+void mqtt_publish_forget(void);
+
 // Publish a heater's pool/spa setpoints and temperature scale to
 // `pool/<id>/heater/<index>/setpoints/state` (index 0-based). Triggers the
 // heater's setpoint discovery lazily on first publish.
