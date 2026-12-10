@@ -421,6 +421,16 @@ typedef struct {
     const char *name;       // For logging
 } register_handler_t;
 
+/**
+ * Command dispatch table entry, indexed by the command byte (data[7]).
+ * A NULL handler names a documented command that has no handler yet, so it is
+ * labelled in the unhandled-message log; an empty entry is an unknown command.
+ */
+typedef struct {
+    const char *name;
+    message_handler_fn handler;
+} cmd_entry_t;
+
 
 // Sensor not connected — any temperature byte with the top bit set (>= 128°C)
 // is not a real reading. CMD 0x31 reports an unwired sensor this way, with a
@@ -4523,72 +4533,10 @@ static bool handle_register_read_request(
     return true;
 }
 
-// Command byte name lookup table — used to annotate unhandled messages in logs.
-// Some CMD bytes are source-dependent (e.g. 0x12 from 0x0050 vs 0x00F0 vs
-// 0x0062); the labels here are generic. See PROTOCOL.md for the full
-// per-source semantics.
-typedef struct {
-    uint8_t cmd;
-    const char *name;
-} cmd_name_entry_t;
-
-static const cmd_name_entry_t CMD_NAME_TABLE[] = {
-    {0x05, "Touchscreen Unknown 3"},
-    {0x06, "Lighting Zone Config"},
-    {0x07, "Lighting Zone Color"},
-    {0x0A, "Firmware Version"},
-    {0x0B, "Channel Status"},
-    {0x0D, "Active Channels Bitmask"},
-    {0x0F, "Set Channel State"},
-    {0x10, "Channel Toggle Cmd"},
-    {0x12, "Device Status"},
-    {0x14, "Mode"},
-    {0x15, "Mode Toggle Cmd"},
-    {0x16, "Temperature Reading"},
-    {0x17, "Temperature Setting"},
-    {0x18, "Pump Speed Command"},
-    {0x19, "Temp Set Cmd"},
-    {0x1D, "Chlorinator Setpoint"},
-    {0x1E, "Chlorinator Setpoint Req"},
-    {0x1F, "Chlorinator Reading"},
-    {0x25, "Valve Sync"},
-    {0x26, "Configuration"},
-    {0x27, "Valve State"},
-    {0x29, "Valve Button"},
-    {0x2A, "Favourite Cmd"},
-    {0x2B, "Controller Heartbeat"},
-    {0x2C, "Solar Status"},
-    {0x2D, "Solar Setpoint"},
-    {0x31, "Temperature Reading (unclamped)"},
-    {0x36, "Gateway Info Request"},
-    {0x37, "Gateway Info"},
-    {0x38, "Register Response"},
-    {0x39, "Register Request"},
-    {0x3A, "Light Zone Control Cmd"},
-    {0x3C, "Light Resync Cmd"},
-    {0xFD, "Controller Day/Time"},
-};
-
-#define CMD_NAME_TABLE_SIZE (sizeof(CMD_NAME_TABLE) / sizeof(CMD_NAME_TABLE[0]))
-
-/**
- * Get a generic name for a CMD byte.
- *
- * If the CMD is in the table, returns the static table label.
- * Otherwise formats "Unknown CMD 0xXX" into the caller-supplied buffer and
- * returns a pointer to it. The buffer must be at least 20 bytes.
- *
- * Labels are intentionally generic since many CMDs are source-dependent.
- */
-static const char* get_cmd_name(uint8_t cmd, char *fallback_buf, size_t buf_size) {
-    for (int i = 0; i < CMD_NAME_TABLE_SIZE; i++) {
-        if (CMD_NAME_TABLE[i].cmd == cmd) {
-            return CMD_NAME_TABLE[i].name;
-        }
-    }
-    snprintf(fallback_buf, buf_size, "Unknown CMD 0x%02X", cmd);
-    return fallback_buf;
-}
+// Defined with CMD_TABLE, just above dispatch_message(). Declared here because
+// handle_unknown() needs the names, while the table points at routers that call
+// handle_unknown().
+static const char* get_cmd_name(uint8_t cmd, char *fallback_buf, size_t buf_size);
 
 /**
  * Handler: Unknown/unhandled message
@@ -4917,257 +4865,86 @@ static bool handle_temp_settings(
     return handle_unknown(data, len, payload, payload_len, addr_info, ctx);
 }
 
+/**
+ * Command dispatch table, indexed by the command byte. Every command is routed
+ * on its command byte alone; the handler validates the payload, and a router
+ * picks a handler by source address (0x12, 0x17), slot byte (0x19, 0x1D,
+ * 0x1F) or register (0x38) where the layout depends on it. Labels are generic,
+ * since many commands are source-dependent; see PROTOCOL.md.
+ *
+ * To decode a new command, write its handler and add one row here. A
+ * duplicate row is a build error (-Werror=override-init, set for this file in
+ * main/CMakeLists.txt).
+ */
+static const cmd_entry_t CMD_TABLE[256] = {
+    [0x05] = {"Touchscreen Activation Ack",      handle_touchscreen_activation_ack},
+    [0x06] = {"Lighting Zone Config",            handle_light_config},
+    [0x07] = {"Lighting Zone Color",             handle_light_color},
+    [0x0A] = {"Firmware Version",                handle_firmware_version},
+    [0x0B] = {"Channel Status",                  handle_channel_status},
+    [0x0D] = {"Active Channels Bitmask",         handle_channels},
+    [0x0F] = {"Set Channel State",               handle_set_channel_state},
+    [0x10] = {"Channel Toggle Cmd",              handle_channel_toggle_cmd},
+    [0x11] = {"Pump Toggle Request",             NULL},
+    [0x12] = {"Device Status",                   handle_device_status},
+    [0x13] = {"Chlorinator Change Notice",       NULL},
+    [0x14] = {"Mode",                            handle_mode},
+    [0x15] = {"Mode Toggle Cmd",                 handle_mode_toggle_cmd},
+    [0x16] = {"Temperature Reading",             handle_temp_reading},
+    [0x17] = {"Temperature Setting",             handle_temp_settings},
+    [0x18] = {"Pump Speed Command",              handle_pump_speed_cmd},
+    [0x19] = {"Temp Set Cmd",                    handle_temp_set_cmd},
+    [0x1A] = {"Heater Toggle Cmd",               handle_heater_toggle_cmd},
+    [0x1B] = {"Pump Button Activity",            handle_pump_buttons},
+    [0x1C] = {"Chlorinator Safety Backwash",     handle_vx11s_backwash},
+    [0x1D] = {"Chlorinator Setpoint",            handle_chlor_setpoint},
+    [0x1E] = {"Chlorinator Setpoint Req",        handle_chlor_setpoint_request},
+    [0x1F] = {"Chlorinator Reading",             handle_chlor_reading},
+    [0x25] = {"Valve Sync",                      handle_valve_sync},
+    [0x26] = {"Configuration",                   handle_config},
+    [0x27] = {"Valve State",                     handle_valve_state},
+    [0x28] = {"Valve Control Cmd",               NULL},
+    [0x29] = {"Valve Button",                    handle_valve_button},
+    [0x2A] = {"Favourite Cmd",                   handle_favourite_control_cmd},
+    [0x2B] = {"Controller Heartbeat",            handle_controller_heartbeat},
+    [0x2C] = {"Solar Status",                    handle_solar_status_broadcast},
+    [0x2D] = {"Solar Setpoint",                  handle_solar_setpoint_broadcast},
+    [0x31] = {"Temperature Reading (unclamped)", handle_temp_reading},
+    [0x36] = {"Gateway Info Request",            handle_gateway_info_request},
+    [0x37] = {"Gateway Info",                    handle_gateway_info},
+    [0x38] = {"Register Response",               handle_register_data},
+    [0x39] = {"Register Request",                handle_register_read_request},
+    [0x3A] = {"Light Zone Control Cmd",          handle_register_write_request},
+    [0x3B] = {"Pump Speed Telemetry",            handle_pump_speed},
+    [0x3C] = {"Light Resync Cmd",                handle_light_resync},
+    [0x41] = {"Heater Target State",             handle_heater_target_state},
+    [0xFD] = {"Controller Day/Time",             handle_controller_time},
+};
+
+/**
+ * Get a generic name for a CMD byte.
+ *
+ * Returns the CMD_TABLE label when there is one. Otherwise formats
+ * "Unknown CMD 0xXX" into the caller-supplied buffer and returns a pointer to
+ * it. The buffer must be at least 20 bytes.
+ */
+static const char* get_cmd_name(uint8_t cmd, char *fallback_buf, size_t buf_size) {
+    if (CMD_TABLE[cmd].name) {
+        return CMD_TABLE[cmd].name;
+    }
+    snprintf(fallback_buf, buf_size, "Unknown CMD 0x%02X", cmd);
+    return fallback_buf;
+}
+
 static bool dispatch_message(
     const uint8_t *data, int len,
     const uint8_t *payload, int payload_len,
     const char *addr_info,
     message_decoder_context_t *ctx)
 {
-    uint8_t cmd = data[7];
-
-    // Firmware version (CMD 0x0A) — universal across sources; payload layout
-    // is identical regardless of which device is broadcasting, so dispatched
-    // by command byte rather than per-source pattern. See PROTOCOL.md
-    // command `0x0A` section and the Known Command Bytes "Firmware version" row.
-    if (cmd == 0x0A) {
-        return handle_firmware_version(data, len, payload, payload_len, addr_info, ctx);
+    message_handler_fn handler = CMD_TABLE[data[7]].handler;
+    if (handler) {
+        return handler(data, len, payload, payload_len, addr_info, ctx);
     }
-
-    // Device status (CMD 0x12) — sent by each device alongside its 0x0A;
-    // payload layout differs per source, so routed by source address. See
-    // PROTOCOL.md command `0x12`.
-    if (cmd == 0x12) {
-        return handle_device_status(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Channel toggle command (CMD 0x10) — source-agnostic. Sent by the
-    // Internet Gateway (0x00F0) for remote toggles and broadcast by the
-    // Connect 8/10 controller (0x0062) when a channel button is pressed on
-    // the controller itself; same 1-byte channel-index payload from either
-    // source.
-    if (cmd == 0x10) {
-        return handle_channel_toggle_cmd(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Set channel state (CMD 0x0F) — source-agnostic. The Touchscreen does
-    // not validate the source address at all; 0x0084 (Viron) and 0x0081
-    // (VX 11S v3) are confirmed chlorinator sources on the bus, the Connect
-    // 8/10 (0x0062) sends it for its Cleaning button, and this firmware
-    // originates it as its own 0xAC1D.
-    if (cmd == 0x0F) {
-        return handle_set_channel_state(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Channel status (CMD 0x0B) — dispatched on the CMD byte alone; only the
-    // Touchscreen (0x0050) observed sending it so far
-    if (cmd == 0x0B) {
-        return handle_channel_status(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Active channels bitmask (CMD 0x0D) — dispatched on the CMD byte alone;
-    // only the Touchscreen (0x0050), to Internal Channels (0x006F), observed
-    // sending it
-    if (cmd == 0x0D) {
-        return handle_channels(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Touchscreen activation ack (CMD 0x05) — dispatched on the CMD byte
-    // alone; only the Touchscreen (0x0050) observed sending it so far
-    if (cmd == 0x05) {
-        return handle_touchscreen_activation_ack(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Mode (CMD 0x14) — dispatched on the CMD byte alone; only the
-    // Touchscreen (0x0050) observed sending it so far
-    if (cmd == 0x14) {
-        return handle_mode(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Mode toggle command (CMD 0x15) — source-agnostic. Both forms toggle the
-    // mode: the frame with no data, and the 1-byte form, whatever the byte
-    // holds.
-    if (cmd == 0x15) {
-        return handle_mode_toggle_cmd(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Valve button (CMD 0x29) — source-agnostic; only the Connect 8/10
-    // (0x0062) observed sending it so far
-    if (cmd == 0x29) {
-        return handle_valve_button(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Internet Gateway info request (CMD 0x36) — source-agnostic; only the
-    // Touchscreen (0x0050) observed sending it, to the Gateway (0x00F0)
-    if (cmd == 0x36) {
-        return handle_gateway_info_request(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Internet Gateway info (CMD 0x37) — source-agnostic; only the Gateway
-    // (0x00F0) observed sending it. Routed by item ID, not LENGTH.
-    if (cmd == 0x37) {
-        return handle_gateway_info(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Valve state broadcast (CMD 0x27) — source-agnostic; only the
-    // Touchscreen (0x0050) observed sending it so far. One layout whose
-    // length follows the slot count in payload[0].
-    if (cmd == 0x27) {
-        return handle_valve_state(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Valve Sync (CMD 0x25) — source-agnostic; only the Touchscreen (0x0050)
-    // observed sending it, to Internal Channels (0x006F)
-    if (cmd == 0x25) {
-        return handle_valve_sync(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Water temperature reading — CMD 0x16 (canonical) and CMD 0x31
-    // (unclamped, not published) share the same {temp1, temp2} layout and are
-    // routed through the same handler. See PROTOCOL.md commands `0x16` and `0x31`.
-    if (cmd == 0x16 || cmd == 0x31) {
-        return handle_temp_reading(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Pump speed command (CMD 0x18) — master speed preset command from
-    // controller (Touchscreen 0x0050 or Viron Chlorinator 0x0084).
-    if (cmd == 0x18) {
-        return handle_pump_speed_cmd(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Temperature setpoint command (CMD 0x19) — routed by the slot byte
-    if (cmd == 0x19) {
-        return handle_temp_set_cmd(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Pump button activity (CMD 0x1B) — dispatched on the CMD byte alone;
-    // only the Viron XT Pump (0x00A0) observed sending it so far
-    if (cmd == 0x1B) {
-        return handle_pump_buttons(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Safety Backwash broadcast (CMD 0x1C) — sent by the VX 11S v3
-    // (0x0081). See PROTOCOL.md command `0x1C`.
-    if (cmd == 0x1C) {
-        return handle_vx11s_backwash(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Chlorinator setpoint (CMD 0x1D) — routed by the slot byte
-    if (cmd == 0x1D) {
-        return handle_chlor_setpoint(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Chlorinator setpoint request (CMD 0x1E) — source-agnostic; the
-    // Touchscreen sends it and so can we (0xAC1D).
-    if (cmd == 0x1E) {
-        return handle_chlor_setpoint_request(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Chlorinator reading (CMD 0x1F) — routed by the slot byte
-    if (cmd == 0x1F) {
-        return handle_chlor_reading(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Favourite control command (CMD 0x2A) — source-agnostic. Sent to the
-    // Touchscreen by the Gateway (0x00F0) for remote activations and by the
-    // Connect 8/10 controller (0x0062) for activations made at the controller
-    // itself; same 1-byte favourite-value payload from either source.
-    if (cmd == 0x2A) {
-        return handle_favourite_control_cmd(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Controller heartbeat (CMD 0x2B) — dispatched on the CMD byte alone;
-    // only the Connect 8/10 (0x0062) observed sending it so far
-    if (cmd == 0x2B) {
-        return handle_controller_heartbeat(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Register read request (CMD 0x39) — source-agnostic. Observed from the
-    // Internet Gateway (0x00F0) and the Genus Heater (0x0070); same
-    // `{reg_id, slot_id}` payload from either source.
-    if (cmd == 0x39) {
-        return handle_register_read_request(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Register data (CMD 0x38) — routed by (reg_id, slot)
-    if (cmd == 0x38) {
-        return handle_register_data(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Register write command (CMD 0x3A) — source-agnostic. Sent by the
-    // Internet Gateway (0x00F0) for remote control and by the Viron
-    // Chlorinator (0x0084), whose own app issues the same writes; same
-    // {reg_id, slot, value} payload from either source.
-    if (cmd == 0x3A) {
-        return handle_register_write_request(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Pump speed telemetry (CMD 0x3B) — dispatched on the CMD byte alone;
-    // only the Viron XT Pump (0x00A0) observed sending it so far. The handler
-    // picks the payload layout by length.
-    if (cmd == 0x3B) {
-        return handle_pump_speed(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Lighting zone configuration (CMD 0x06) — dispatched on the CMD byte
-    // alone; only the Touchscreen (0x0050) observed sending it so far
-    if (cmd == 0x06) {
-        return handle_light_config(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Lighting zone color broadcast (CMD 0x07) — dispatched on the CMD byte
-    // alone; only the Touchscreen (0x0050) observed sending it so far
-    if (cmd == 0x07) {
-        return handle_light_color(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Light resync command (CMD 0x3C) — dispatched on the CMD byte alone;
-    // only the Touchscreen (0x0050) observed sending it so far
-    if (cmd == 0x3C) {
-        return handle_light_resync(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Solar setpoint broadcast (CMD 0x2D) — dispatched on the CMD byte alone;
-    // only the Touchscreen (0x0050) observed sending it so far
-    if (cmd == 0x2D) {
-        return handle_solar_setpoint_broadcast(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Solar status broadcast (CMD 0x2C) — dispatched on the CMD byte alone;
-    // only the Touchscreen (0x0050) observed sending it so far
-    if (cmd == 0x2C) {
-        return handle_solar_status_broadcast(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Controller day/time (CMD 0xFD) — dispatched on the CMD byte alone;
-    // only the Touchscreen (0x0050) observed sending it so far
-    if (cmd == 0xFD) {
-        return handle_controller_time(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Configuration (CMD 0x26) — dispatched on the CMD byte alone; only the
-    // Touchscreen (0x0050) observed sending it so far
-    if (cmd == 0x26) {
-        return handle_config(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Heater target state (CMD 0x41) — dispatched on the CMD byte alone; only
-    // the Touchscreen (0x0050), to All Heaters (0x007F), observed sending it
-    if (cmd == 0x41) {
-        return handle_heater_target_state(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Heater toggle command (CMD 0x1A) — dispatched on the CMD byte alone;
-    // only the Touchscreen (0x0050), to All Heaters (0x007F), observed sending it
-    if (cmd == 0x1A) {
-        return handle_heater_toggle_cmd(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // Temperature settings (CMD 0x17) — routed by source address, since the
-    // Touchscreen and the heaters send different layouts with different meanings
-    if (cmd == 0x17) {
-        return handle_temp_settings(data, len, payload, payload_len, addr_info, ctx);
-    }
-
-    // No handler matched - log as unknown
     return handle_unknown(data, len, payload, payload_len, addr_info, ctx);
 }
