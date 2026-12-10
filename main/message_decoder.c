@@ -347,25 +347,6 @@ const char* get_gateway_comms_status_text(uint16_t code)
     return "Unknown";
 }
 
-bool verify_message_checksum(const uint8_t *data, int len)
-{
-    // Must have at least: 02 [10 bytes] [data] [checksum] 03
-    if (len < 13 || data[0] != 0x02 || data[len - 1] != 0x03) {
-        return false;
-    }
-
-    // Calculate checksum: sum bytes from index 10 to (len-3) inclusive
-    uint32_t sum = 0;
-    for (int i = 10; i < len - 2; i++) {
-        sum += data[i];
-    }
-
-    uint8_t calculated_checksum = sum & 0xFF;
-    uint8_t received_checksum = data[len - 2];
-
-    return (calculated_checksum == received_checksum);
-}
-
 // ======================================================
 // Message handler functions
 // ======================================================

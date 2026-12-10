@@ -34,18 +34,6 @@ typedef struct {
 bool decode_message(const uint8_t *data, int len, message_decoder_context_t *ctx);
 
 /**
- * Verify checksum for protocol messages
- *
- * Checksum = sum of all data bytes from index 10 to (len-3), low byte only.
- * The checksum byte is at (len-2).
- *
- * @param data Message bytes
- * @param len Length of message
- * @return true if checksum is valid, false otherwise
- */
-bool verify_message_checksum(const uint8_t *data, int len);
-
-/**
  * Get device name from address bytes.
  *
  * If the address is known, returns a static label. Otherwise formats
