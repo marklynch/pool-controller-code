@@ -4589,6 +4589,12 @@ bool decode_message(const uint8_t *data, int len, message_decoder_context_t *ctx
         state_unlock(ctx, false);
     }
 
+    // After an MQTT (re)connect, republish everything before this frame's own
+    // update: what was published while MQTT was down was dropped.
+    if (ctx->enable_mqtt) {
+        mqtt_publish_resync(ctx->pool_state);
+    }
+
     bool decoded = dispatch_message(data, len, payload, payload_len, addr_info, ctx);
 
     // Increment global and per-device counters.

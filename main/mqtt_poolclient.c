@@ -34,6 +34,7 @@ static const char *TAG = "MQTT_CLIENT";
 static esp_mqtt_client_handle_t s_mqtt_client = NULL;
 static atomic_bool s_mqtt_connected = false;
 static atomic_bool s_mqtt_started = false;
+static atomic_uint s_mqtt_connect_count = 0;
 static char s_device_id[32] = {0};
 
 // Forward declarations
@@ -170,6 +171,9 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
     case MQTT_EVENT_CONNECTED:
         ESP_LOGI(TAG, "MQTT connected");
         s_mqtt_connected = true;
+        // After s_mqtt_connected, so the bus task's resync (prompted by the
+        // new count) finds the client ready to publish
+        s_mqtt_connect_count++;
         led_set_mqtt_connected();
 
         // Subscribe to command topics
@@ -457,6 +461,11 @@ esp_err_t mqtt_client_stop(void)
 bool mqtt_client_is_connected(void)
 {
     return s_mqtt_connected;
+}
+
+unsigned mqtt_client_connect_count(void)
+{
+    return s_mqtt_connect_count;
 }
 
 // ======================================================

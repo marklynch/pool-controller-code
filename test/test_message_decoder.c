@@ -72,6 +72,7 @@ void mqtt_publish_light(const pool_state_t *state, uint8_t zone) {}
 void mqtt_publish_channel(const pool_state_t *state, uint8_t channel) {}
 void mqtt_publish_valve(const pool_state_t *state, uint8_t valve_num) {}
 void mqtt_publish_favourite(const pool_state_t *state) {}
+void mqtt_publish_resync(const pool_state_t *state) {}
 
 // Mock register requester
 void register_requester_notify(void) {}

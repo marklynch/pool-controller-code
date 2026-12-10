@@ -21,6 +21,10 @@ esp_err_t mqtt_client_start(void);
 esp_err_t mqtt_client_stop(void);
 bool mqtt_client_is_connected(void);
 
+// Number of times the client has connected to the broker since boot. A change
+// means publishes made since the last check may have been dropped.
+unsigned mqtt_client_connect_count(void);
+
 // Get device ID (generated from MAC address)
 void mqtt_get_device_id(char *device_id, size_t max_len);
 
