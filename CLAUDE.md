@@ -54,7 +54,7 @@ Requires ESP-IDF v5.5+ with environment sourced (`. $IDF_PATH/export.sh`).
 - **WiFi Provisioning**: Rescue portal (SoftAP) with web-based credential configuration at http://192.168.4.1. Runs in APSTA alongside a still-retrying station and is torn down once that connects, so it is never a terminal state. Raised when no credentials are stored, or after the grace period in `config.h` (shorter when the AP actively rejects the credentials)
 - **Bus Interface**: 9600 baud on GPIO1 (RX) / GPIO2 (TX), TX inverted for transistor-based bus interface; encapsulated in `bus.c`
 - **TCP Bridge**: Port 7373, off by default (enable on the Device page), mirrors the log output to clients (each bus frame appears in the decoder's `RX MSG` line), accepts hex string commands from clients
-- **Protocol Decoder**: Dispatches on the command byte (`data[7]`); handlers validate their own payload
+- **Protocol Decoder**: Dispatches on the command byte (`data[7]`) through `CMD_TABLE`; handlers validate their own payload
 - **MQTT Integration**: Publishes pool state to Home Assistant, supports discovery and commands
 - **HTTP API**: Web interface for status viewing and configuration
 - **RGB LED**: WS2812 status indication (purple=unconfigured, yellow=connected, flashing for RX/TX)
@@ -72,18 +72,18 @@ LED configuration in `led_helper.c`:
 
 The full protocol description is in the `PROTOCOL.md` file.
 
-`dispatch_message()` in `message_decoder.c` routes every frame on its command byte (`data[7]`) alone. It does not check the source, destination, LEN or frame type: the handler validates the payload. Register data (CMD 0x38) is routed on to a handler by `(reg_id, slot)` through the `REGISTER_HANDLERS` table.
+`dispatch_message()` in `message_decoder.c` looks up every frame's command byte (`data[7]`) in `CMD_TABLE`, a 256-entry array indexed by command byte that holds each command's name and handler. It does not check the source, destination, LEN or frame type: the handler validates the payload. A row with a NULL handler names a documented command that isn't decoded yet, so the unhandled-message log labels it. Register data (CMD 0x38) is routed on to a handler by `(reg_id, slot)` through the `REGISTER_HANDLERS` table. Both tables sit below the handlers, so handlers need no forward declarations.
 
 To add a new message decoder:
-1. Write a handler `static bool handle_xxx(data, len, payload, payload_len, addr_info, ctx)` in `message_decoder.c`
-2. Add an `if (cmd == 0xNN)` branch for it in `dispatch_message()`
+1. Write a handler `static bool handle_xxx(data, len, payload, payload_len, addr_info, ctx)` in `message_decoder.c`, above the dispatch tables
+2. Add its row to `CMD_TABLE`: `[0xNN] = {"Name", handle_xxx},` (replacing a NULL-handler row if the command already has one). A duplicate row is a build error (`-Werror=override-init`)
 3. In the handler, check `payload_len` before reading the payload, and pass any value outside the documented range to `record_undocumented()` (outside the state lock)
 4. Extract the fields and update `pool_state_t` under the state mutex (`state_lock`/`state_unlock`)
 5. Optionally publish state changes via `mqtt_publish_*()`
 6. Return `true` if decoded, `false` if the frame can't be decoded (it is then counted and recorded as unhandled)
-7. Add a sample to `test/samples/` so the replay test covers it; the replay test compares the decoder's log lines exactly, so changing a log line means updating the samples that contain it
+7. Add a sample to `test/samples/` so the replay test covers it; the replay test compares the decoder's log lines exactly, so changing a log line, or a `CMD_TABLE` name that appears in an unhandled-message line, means updating the samples that contain it
 
-When the payload layout and meaning depend on the sender, route by source address in a small router, as `handle_device_status()` (CMD 0x12) and `handle_temp_settings()` (CMD 0x17) do. When only the layout differs and the meaning is the same, choose by `payload_len` in the handler, as `handle_temp_reading()` (CMD 0x16) and `handle_pump_speed()` (CMD 0x3B) do.
+When the payload layout and meaning depend on the sender, point the row at a small router that picks a handler by source address, as `handle_device_status()` (CMD 0x12) and `handle_temp_settings()` (CMD 0x17) do; `handle_temp_set_cmd()` (0x19), `handle_chlor_setpoint()` (0x1D) and `handle_chlor_reading()` (0x1F) route by slot byte the same way. When only the layout differs and the meaning is the same, choose by `payload_len` in the handler, as `handle_temp_reading()` (CMD 0x16) and `handle_pump_speed()` (CMD 0x3B) do.
 
 ## Module Dependencies
 
