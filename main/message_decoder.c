@@ -8,7 +8,6 @@
 #include "pump_telemetry.h"
 #include "esp_log.h"
 #include "freertos/task.h"
-#include <stdlib.h>
 #include <string.h>
 #include <inttypes.h>
 
@@ -52,55 +51,23 @@ static inline void record_undocumented(const uint8_t *data, int len)
     unknown_buffer_record(data, len, UNKNOWN_REASON_UNDOCUMENTED_PAYLOAD);
 }
 
-// ======================================================
-// Dispatch notes
-// ======================================================
+// Big enough for any frame or payload as hex: "XX " per byte plus the NUL.
+#define HEX_BUF_SIZE (3 * BUS_MESSAGE_MAX_SIZE + 1)
 
-// Device status (CMD 0x12) is dispatched on the CMD byte in dispatch_message()
-// and routed by source address in handle_device_status() — the payload
-// layout differs per device. See PROTOCOL.md command `0x12`.
-
-// Register data (CMD 0x38) is dispatched source-agnostically in
-// dispatch_message() — see PROTOCOL.md command `0x38`. Routing is by
-// (reg_id, slot) via REGISTER_HANDLERS, independent of the source device.
-
-// Temperature settings (CMD 0x17) are dispatched on the CMD byte and routed
-// by source address in handle_temp_settings() — the Touchscreen and the heater
-// devices send different layouts with different meanings. See PROTOCOL.md
-// command `0x17`.
-
-// Water temperature reading (CMD 0x16) is dispatched source-agnostically in
-// dispatch_message() — see PROTOCOL.md command `0x16`. Observed from the
-// Connect 8/10 Controller (0x0062, LEN 0x0E, 2-byte payload temp1+temp2),
-// and the heater devices — Genus 0x0070, Viron 0x0071, HiNRG 0x0072 and
-// ICI 0x0074 (LEN 0x0D, 1-byte payload temp1 only).
-
-// Chlorinator setpoints (CMD 0x1D) and readings (CMD 0x1F) are dispatched
-// source-agnostically in dispatch_message() — see PROTOCOL.md commands `0x1D`
-// and `0x1F`. Same payload shape from both 0x0090 RolaChem and 0x0084 Viron.
-
-// Set channel state (CMD 0x0F) is dispatched source-agnostically in
-// dispatch_message() — see PROTOCOL.md command `0x0F`. The Touchscreen does
-// not validate the source address at all: 0x0084 (Viron) and 0x0081 (VX 11S
-// v3) are confirmed chlorinator sources on the bus, the Connect 8/10 (0x0062)
-// sends it for its Cleaning button, and this firmware originates it
-// unconditionally as its own 0xAC1D.
-
-// Internet Gateway info (CMD 0x37) is dispatched on the CMD byte in
-// dispatch_message() and routed by its item ID (byte 10) in
-// handle_gateway_info() — see PROTOCOL.md command `0x37`. Variants of
-// different items can share a LENGTH (comms status and firmware version are
-// both 0x0F), so the LENGTH byte can't tell them apart.
-
-// Register read request (CMD 0x39) is dispatched source-agnostically in
-// dispatch_message() — see PROTOCOL.md command `0x39`. Observed from the
-// Internet Gateway (0x00F0) and the Genus Heater (0x0070); payload shape
-// `{reg_id, slot_id}` is identical.
-
-// Temperature setpoint command (CMD 0x19) is dispatched source-agnostically
-// in dispatch_message() — see PROTOCOL.md command `0x19`. Slot byte (payload[0])
-// selects Pool/Spa (0x01/0x02, 3-byte payload from 0x00F0 Gateway) or heater
-// pair (0x03, 5-byte payload from 0x0050 Touch Screen to 0x007F).
+/**
+ * Format bytes as space-separated hex ("7F 02 00 81"), with no trailing space,
+ * into out (out_size >= 1). Output that doesn't fit is truncated at a byte
+ * boundary. Returns out, for use directly as a log argument.
+ */
+static const char *format_hex_bytes(const uint8_t *bytes, int n, char *out, size_t out_size)
+{
+    size_t pos = 0;
+    out[0] = '\0';
+    for (int i = 0; i < n && pos + 3 < out_size; i++) {
+        pos += snprintf(&out[pos], out_size - pos, i ? " %02X" : "%02X", bytes[i]);
+    }
+    return out;
+}
 
 // ======================================================
 // Lookup tables and constants
@@ -616,7 +583,7 @@ static void expire_backwash(message_decoder_context_t *ctx)
 /**
  * Handler: Water temperature reading (CMD 0x16 and CMD 0x31)
  *
- * Source-agnostic and dispatched on the CMD byte. The two CMDs carry the same
+ * Source-agnostic. The two CMDs carry the same
  * `{temp1, temp2}` field layout; the only practical difference is the
  * "sensor not connected" encoding:
  *  - CMD 0x16: a sensor that is not connected reads `0x00`, the same as a
@@ -2198,7 +2165,8 @@ static bool handle_gateway_firmware_version(
  * payload[0] is the item, the same value as byte 10 of the CMD 0x36 request it
  * answers: 0x01 = network config, 0x02 = comms status, 0x04 = serial number,
  * 0x05 = firmware version. An unknown item is logged and recorded, and never
- * written into state.
+ * written into state. Items can share a LENGTH (comms status and firmware
+ * version are both 0x0F), so only the item byte tells them apart.
  */
 static bool handle_gateway_info(
     const uint8_t *data, int len,
@@ -2340,7 +2308,6 @@ static bool handle_valve_button(
  * Used by the Internet Gateway (0x00F0) to set the Pool or Spa setpoint; the
  * temperature is repeated at payload[1] and payload[2]. The controller
  * responds with an updated Temperature Settings (CMD 0x17).
- * Dispatched in dispatch_message() by CMD byte.
  */
 static bool handle_temp_set_cmd_pool_spa(
     const uint8_t *data, int len,
@@ -2372,7 +2339,7 @@ static bool handle_temp_set_cmd_pool_spa(
  *   payload[4] = Heater 1 setpoint °F
  * Byte order is reversed vs the 0x17 broadcast from 0x0070 (which is [H1, H2]).
  * The heater (0x0070) responds with an updated Genus Heater Temperature
- * Setting (CMD 0x17). Dispatched in dispatch_message() by CMD byte.
+ * Setting (CMD 0x17).
  */
 static bool handle_temp_set_cmd_heaters(
     const uint8_t *data, int len,
@@ -2534,7 +2501,7 @@ static bool handle_favourite_control_cmd(
                                 fallback, sizeof(fallback)),
              favourite_value);
 
-    if (should_publish) {
+    if (should_publish && ctx->enable_mqtt) {
         mqtt_publish_favourite(ctx->pool_state);
     }
     return true;
@@ -2588,7 +2555,7 @@ static bool handle_chlor_output_level(
 /**
  * Handler: Chlorinator pH setpoint (CMD 0x1D, channel 0x01) — source-agnostic.
  * Same `{channel, value_lo, value_hi}` payload from both 0x0090 RolaChem and
- * 0x0084 Viron chlorinators; dispatched in dispatch_message() by CMD byte.
+ * 0x0084 Viron chlorinators.
  */
 static bool handle_chlor_ph_setpoint(
     const uint8_t *data, int len,
@@ -2617,7 +2584,7 @@ static bool handle_chlor_ph_setpoint(
 /**
  * Handler: Chlorinator ORP setpoint (CMD 0x1D, channel 0x02) — source-agnostic.
  * Same `{channel, value_lo, value_hi}` payload from both 0x0090 RolaChem and
- * 0x0084 Viron chlorinators; dispatched in dispatch_message() by CMD byte.
+ * 0x0084 Viron chlorinators.
  */
 static bool handle_chlor_orp_setpoint(
     const uint8_t *data, int len,
@@ -2645,7 +2612,6 @@ static bool handle_chlor_orp_setpoint(
 
 /**
  * Handler: Chlorinator setpoint request (CMD 0x1E) — log-only.
- * Dispatched on the CMD byte alone (source-agnostic).
  *
  * Asks the chlorinator to change its pH or ORP setpoint; same
  * `{slot, value_lo, value_hi}` payload as CMD 0x1D. Sent by the Touchscreen
@@ -2676,7 +2642,7 @@ static bool handle_chlor_setpoint_request(
 /**
  * Handler: Chlorinator pH reading (CMD 0x1F, channel 0x01) — source-agnostic.
  * Same `{channel, value_lo, value_hi}` payload from both 0x0090 RolaChem and
- * 0x0084 Viron chlorinators; dispatched in dispatch_message() by CMD byte.
+ * 0x0084 Viron chlorinators.
  */
 static bool handle_chlor_ph_reading(
     const uint8_t *data, int len,
@@ -2706,7 +2672,7 @@ static bool handle_chlor_ph_reading(
 /**
  * Handler: Chlorinator ORP reading (CMD 0x1F, channel 0x02) — source-agnostic.
  * Same `{channel, value_lo, value_hi}` payload from both 0x0090 RolaChem and
- * 0x0084 Viron chlorinators; dispatched in dispatch_message() by CMD byte.
+ * 0x0084 Viron chlorinators.
  */
 static bool handle_chlor_orp_reading(
     const uint8_t *data, int len,
@@ -2906,7 +2872,6 @@ static void log_light_zone_color(const uint8_t *data, int len, const char *addr_
 
 /**
  * Handler: Lighting zone color broadcast (CMD 0x07) — log-only
- * Dispatched on the CMD byte alone (source-agnostic).
  *
  * Color companion to the CMD 0x06 light config broadcast; only emitted for
  * multicolor-capable zones. The color byte mirrors the zone's Light Zone
@@ -2938,7 +2903,6 @@ static bool handle_light_color(
 
 /**
  * Handler: Light resync command (CMD 0x3C) — log-only
- * Dispatched on the CMD byte alone (source-agnostic).
  *
  * Resyncs a light zone's light; observed during light configuration
  * and color operations. What the resync does at the light hardware is not
@@ -3029,7 +2993,6 @@ static bool handle_heater_target_state(
 
 /**
  * Handler: Solar setpoint broadcast (CMD 0x2D) — log-only
- * Dispatched on the CMD byte alone (source-agnostic).
  *
  * Broadcast by the Touchscreen when the solar setpoint is changed; carries the
  * setpoint as a single °C byte. The same value lives in the solar setpoint
@@ -3050,7 +3013,6 @@ static bool handle_solar_setpoint_broadcast(
 
 /**
  * Handler: Solar status broadcast (CMD 0x2C)
- * Dispatched on the CMD byte alone (source-agnostic).
  *
  * Solar config/status block from the Touchscreen: config bitmask (season,
  * flush daily, filter pump required), selected mode, unknown configuration
@@ -3179,12 +3141,9 @@ static bool handle_timer(
     // Log any extra bytes beyond the 7 known bytes (for future decoding)
     if (payload_len > 7) {
         int extra = payload_len - 7;
-        char extra_hex[64] = {0};
-        int pos = 0;
-        for (int i = 7; i < payload_len && pos < (int)sizeof(extra_hex) - 4; i++) {
-            pos += snprintf(&extra_hex[pos], sizeof(extra_hex) - pos, "%02X ", payload[i]);
-        }
-        ESP_LOGW(TAG, "%s Timer %d - %d extra unknown byte(s): %s", addr_info, timer_num, extra, extra_hex);
+        char extra_hex[HEX_BUF_SIZE];
+        ESP_LOGW(TAG, "%s Timer %d - %d extra unknown byte(s): %s", addr_info, timer_num, extra,
+                 format_hex_bytes(&payload[7], extra, extra_hex, sizeof(extra_hex)));
         record_undocumented(data, len);
     }
 
@@ -3911,7 +3870,9 @@ static bool handle_favourite_label(
     ctx->pool_state->favourites[index].name_valid = true;
     state_unlock(ctx, true);
 
-    mqtt_publish_favourite(ctx->pool_state);
+    if (ctx->enable_mqtt) {
+        mqtt_publish_favourite(ctx->pool_state);
+    }
     return true;
 }
 
@@ -3950,7 +3911,7 @@ static bool handle_active_favourite(
                                 fallback, sizeof(fallback)),
              value);
 
-    if (should_publish) {
+    if (should_publish && ctx->enable_mqtt) {
         mqtt_publish_favourite(ctx->pool_state);
     }
     return true;
@@ -3988,7 +3949,9 @@ static bool handle_favourite_enable(
     ctx->pool_state->favourites[index].enabled_valid = true;
     state_unlock(ctx, true);
 
-    mqtt_publish_favourite(ctx->pool_state);
+    if (ctx->enable_mqtt) {
+        mqtt_publish_favourite(ctx->pool_state);
+    }
     return true;
 }
 
@@ -4496,8 +4459,7 @@ static const register_handler_t REGISTER_HANDLERS[] = {
  *
  * Observed from both the Internet Gateway (`0x00F0`) and the Genus Heater
  * (`0x0070`); payload shape `{reg_id, slot_id}` is identical, only the source
- * address (and resulting checksum1 byte) differs. Dispatched in
- * dispatch_message() by CMD byte.
+ * address (and resulting checksum1 byte) differs.
  */
 static bool handle_register_read_request(
     const uint8_t *data, int len,
@@ -4557,15 +4519,8 @@ static bool handle_unknown(
     const char *addr_info,
     message_decoder_context_t *ctx)
 {
-    // Format payload bytes as hex string (data section only)
-    char payload_hex[3 * BUS_MESSAGE_MAX_SIZE + 1];
-    int pos = 0;
-    for (int i = 0; i < payload_len && pos < (int)sizeof(payload_hex) - 3; i++) {
-        pos += snprintf(&payload_hex[pos], sizeof(payload_hex) - pos, "%02X ", payload[i]);
-    }
-    // Strip trailing space if any payload was written
-    if (pos > 0) payload_hex[pos - 1] = '\0';
-    else payload_hex[0] = '\0';
+    char payload_hex[HEX_BUF_SIZE];
+    format_hex_bytes(payload, payload_len, payload_hex, sizeof(payload_hex));
 
     uint8_t cmd = data[7];
     uint8_t length_byte = data[8];
@@ -4584,6 +4539,16 @@ static bool handle_unknown(
 // ======================================================
 
 static bool dispatch_message(const uint8_t *data, int len, const uint8_t *payload, int payload_len, const char *addr_info, message_decoder_context_t *ctx);
+
+// Log the whole frame before decoding, with any secret value masked. Kept out
+// of line so its buffer is off the stack before dispatch, where handle_unknown
+// and handle_register_data need one of their own.
+static __attribute__((noinline)) void log_rx_frame(const uint8_t *data, int len)
+{
+    char full_msg[HEX_BUF_SIZE];
+    framing_format_hex(data, len, full_msg, sizeof(full_msg));
+    ESP_LOGI(TAG, "RX MSG: %s", full_msg);
+}
 
 // This function assumes the framing layer has validated that the message buffer
 // has valid checksums, start and stop bytes etc. It does not repeat the validation.
@@ -4614,13 +4579,7 @@ bool decode_message(const uint8_t *data, int len, message_decoder_context_t *ctx
         return false;
     }
 
-    // Log full message before decoding (with any secret value masked)
-    int full_msg_size = 3 * len + 1;
-    char *full_msg = malloc(full_msg_size);
-    if (!full_msg) return false;
-    framing_format_hex(data, len, full_msg, full_msg_size);
-    ESP_LOGI(TAG, "RX MSG: %s", full_msg);
-    free(full_msg);
+    log_rx_frame(data, len);
 
     // Extract data payload section (bytes 10 to len-3)
     // Message format: [START=0][SRC=1-2][DST=3-4][FRAME_TYPE=5-6][CMD=7][LEN=8][HDR_CHK=9][DATA=10...][DATA_CHK=len-2][END=len-1]
@@ -4811,23 +4770,11 @@ static bool handle_register_data(
         }
     }
 
-    // No handler for this (reg_id, slot): log the whole payload as hex
-    // (e.g. "7F 02 00 81") for protocol research
-    int payload_hex_size = payload_len * 3 + 1;
-    char *payload_hex = malloc(payload_hex_size);
-    if (!payload_hex) return false;
-    int pos = 0;
-    for (int i = 0; i < payload_len; i++) {
-        pos += snprintf(&payload_hex[pos], payload_hex_size - pos, "%02X ", payload[i]);
-    }
-    // Remove trailing space
-    if (pos > 0 && payload_hex[pos - 1] == ' ') {
-        payload_hex[pos - 1] = '\0';
-    }
-
+    // No handler for this (reg_id, slot): log the whole payload for research
+    char payload_hex[HEX_BUF_SIZE];
     ESP_LOGW(TAG, "%s Unhandled register - Reg=0x%02X, Slot=0x%02X, Payload[%d]: %s",
-             addr_info, reg_id, slot, payload_len, payload_hex);
-    free(payload_hex);
+             addr_info, reg_id, slot, payload_len,
+             format_hex_bytes(payload, payload_len, payload_hex, sizeof(payload_hex)));
     return false;
 }
 
