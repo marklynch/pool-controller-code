@@ -31,10 +31,6 @@ const char *off_auto_on_name(uint8_t state);
 // (exact length, case-insensitive), or -1 if it matches none
 int channel_state_parse(const char *payload, int payload_len, int count);
 
-// This firmware's own bus address ("Pool Controller ESP32")
-#define SELF_DEVICE_ID_HI 0xAC
-#define SELF_DEVICE_ID_LO 0x1D
-
 // Lighting colors
 #define LIGHTING_COLOR_COUNT 51
 extern const char *LIGHTING_COLOR_NAMES[];

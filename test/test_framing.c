@@ -348,6 +348,63 @@ static void run_hex_mask_test(int *passed, int *failed) {
     if (ok) (*passed)++; else (*failed)++;
 }
 
+static void run_build_test(int *passed, int *failed) {
+    printf("Checking framing_build ...\n");
+    static const uint8_t reg_read[] = {0x14, 0x00};
+    static const uint8_t toggle[] = {0x00};
+    struct {
+        const char *name;
+        uint16_t dst;
+        uint8_t cmd;
+        const uint8_t *payload;
+        int n;
+        const char *expected;
+    } cases[] = {
+        { "register read request", 0xFFFF, 0x39, reg_read, 2,
+          "02 AC 1D FF FF 80 00 39 0E 90 14 00 14 03 " },
+        { "channel toggle", 0xFFFF, 0x10, toggle, 1,
+          "02 AC 1D FF FF 80 00 10 0D 66 00 00 03 " },
+        { "frame with no data", 0xFFFF, 0x15, NULL, 0,
+          "02 AC 1D FF FF 00 00 15 0B E9 03 " },
+        { "frame with data, zero payload", 0x0050, 0x2A, toggle, 0,
+          "02 AC 1D 00 50 80 00 2A 0C D1 00 03 " },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        uint8_t frame[BUS_MESSAGE_MAX_SIZE];
+        char out[3 * BUS_MESSAGE_MAX_SIZE + 1] = "";
+        int len = framing_build(cases[i].dst, cases[i].cmd, cases[i].payload, cases[i].n,
+                                frame, sizeof(frame));
+        if (len > 0) {
+            framing_format_hex(frame, len, out, sizeof(out));
+        }
+        bool ok = strcmp(out, cases[i].expected) == 0;
+
+        // The parser must accept what the builder makes
+        framing_buffer_t fb;
+        uint8_t parsed[BUS_MESSAGE_MAX_SIZE];
+        int parsed_len = 0;
+        framing_init(&fb);
+        ok = ok && framing_add_bytes(&fb, frame, len) &&
+             framing_process_next(&fb, parsed, &parsed_len) == FRAMING_FRAME_READY &&
+             parsed_len == len;
+
+        printf("  %s -> %s\n", cases[i].name, ok ? "PASS" : "FAIL");
+        if (!ok) printf("    got:      %s\n    expected: %s\n", out, cases[i].expected);
+        if (ok) (*passed)++; else (*failed)++;
+    }
+
+    // Frames that don't fit are refused
+    uint8_t small[FRAMING_MIN_DATA_LEN + 1];
+    static uint8_t big[UINT8_MAX];
+    uint8_t out[BUS_MESSAGE_MAX_SIZE];
+    bool ok = framing_build(0xFFFF, 0x39, reg_read, 2, small, sizeof(small)) == -1 &&
+              framing_build(0xFFFF, 0x39, big, UINT8_MAX - FRAMING_MIN_DATA_LEN + 1, out, sizeof(out)) == -1 &&
+              framing_build(0xFFFF, 0x39, big, UINT8_MAX - FRAMING_MIN_DATA_LEN, out, sizeof(out)) == UINT8_MAX &&
+              framing_build(0xFFFF, 0x39, reg_read, -1, out, sizeof(out)) == -1;
+    printf("  refuses frames that don't fit -> %s\n", ok ? "PASS" : "FAIL");
+    if (ok) (*passed)++; else (*failed)++;
+}
+
 // Feed `n` bytes through a fresh parser, split into chunks at the given sorted
 // byte offsets (draining after each chunk), and write only the ordered
 // "Decoded:" lines to `out`. num_splits==0 means feed everything in one shot.
@@ -493,6 +550,7 @@ int main(int argc, char **argv) {
                                "frames/chunked_reassembly_output.txt", bless, &passed, &failed);
     run_overflow_test(&passed, &failed);
     run_hex_mask_test(&passed, &failed);
+    run_build_test(&passed, &failed);
 
     // Property test: feeding the same bytes split at any boundary must recover
     // the same frames. Runs over the existing whole-line captures only (no '|').
