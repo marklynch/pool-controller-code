@@ -1,6 +1,7 @@
 #include "firmware_update.h"
 #include "config.h"
 #include "mqtt_poolclient.h"
+#include "mqtt_topic.h"
 #include "usage_report.h"
 #include "wifi_provisioning.h"
 
@@ -127,11 +128,8 @@ void firmware_update_publish_mqtt_state(void)
     fw_update_status_t st;
     firmware_update_get_status(&st);
 
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char topic[96];
-    snprintf(topic, sizeof(topic), "pool/%s/update/state", device_id);
+    char topic[MQTT_TOPIC_MAX];
+    mqtt_topic(topic, sizeof(topic), "update/state");
 
     // Home Assistant "update" platform reads installed_version/latest_version
     // and (optionally) in_progress/update_percentage from a JSON state payload.

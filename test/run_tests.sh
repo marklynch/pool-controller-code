@@ -48,14 +48,16 @@ for test_src in test_*.c; do
     # name table lives in lighting_colors.c, and the channel state name table
     # in channel_states.c; both are needed by message_decoder and
     # mqtt_commands, which builds its frames with framing.c too.
-    # message_decoder also feeds filter_pump_type.c.
+    # message_decoder also feeds filter_pump_type.c. The MQTT modules format
+    # their topics with mqtt_topic.c.
     extra_srcs=()
     extra_cflags=()
     if [ "$module" = "message_decoder" ]; then
         extra_srcs=(../main/framing.c ../main/lighting_colors.c ../main/channel_states.c ../main/filter_pump_type.c ../main/pump_telemetry.c)
     elif [ "$module" = "mqtt_commands" ]; then
-        extra_srcs=(../main/framing.c ../main/lighting_colors.c ../main/channel_states.c)
+        extra_srcs=(../main/framing.c ../main/mqtt_topic.c ../main/lighting_colors.c ../main/channel_states.c)
     elif [ "$module" = "mqtt_publish" ] || [ "$module" = "mqtt_discovery" ]; then
+        extra_srcs=(../main/mqtt_topic.c)
         # Strip the publishers the test doesn't call, and with them their
         # cJSON and discovery references. Apple's linker spells it -dead_strip.
         if [ "$(uname)" = "Darwin" ]; then

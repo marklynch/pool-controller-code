@@ -9,6 +9,7 @@ idf_component_register(
         "mqtt_publish.c"
         "mqtt_discovery.c"
         "mqtt_commands.c"
+        "mqtt_topic.c"
         "web_handlers.c"
         "web_log.c"
         "web_origin.c"
