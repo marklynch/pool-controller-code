@@ -33,7 +33,7 @@ static void version_broadcast_task(void *arg)
     // CMD 0x0A Firmware Version broadcast: [major, minor]
     const uint8_t payload[] = {major, minor};
     uint8_t frame[FRAMING_MIN_DATA_LEN + sizeof(payload)];
-    int frame_len = framing_build(0xFFFF, 0x0A, payload, sizeof(payload), frame, sizeof(frame));
+    int frame_len = framing_build(ADDR_BROADCAST, 0x0A, payload, sizeof(payload), frame, sizeof(frame));
 
     ESP_LOGI(TAG, "Announcing firmware %s as version %d.%d", app->version, major, minor);
 

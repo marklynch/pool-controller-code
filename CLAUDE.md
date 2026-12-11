@@ -30,6 +30,7 @@ Requires ESP-IDF v5.5+ with environment sourced (`. $IDF_PATH/export.sh`).
 - **message_decoder.c/.h**: Protocol decoder: dispatches each frame on its command byte to a handler that validates the payload, updates pool state and publishes
 - **pool_state.c/.h**: Global pool state structure and definitions
 - **channel_states.c**: Channel state name table (CMD 0x0B code space), shared by the decoder, the web UI and the MQTT pump-mode select
+- **device_address.h**: Bus device addresses as 16-bit names (`ADDR_TOUCHSCREEN`, `ADDR_BROADCAST`, `ADDR_SELF`, ...), used for routing by source, as send destinations and by `get_device_name()`; use a name rather than a bare address
 - **filter_pump_type.c/.h**: Learns whether the Filter channel drives a single- or multi-speed pump, from the states CMD 0x0B reports for it, and persists the answer in NVS. Decides the pump-mode select's MQTT option list
 - **pump_telemetry.c/.h**: Persists `pool_state.pump_telemetry_seen` (a CMD 0x3B pump broadcast has ever been decoded) in NVS: loaded into the state at boot, saved on the first broadcast ever, so the Filter-off zeroing works before the first broadcast of the new boot
 - **register_requester.c/.h**: Proactively sends CMD 0x39 register read requests when Internet Gateway is absent, and re-reads timers and favourites every 20 min (the Touchscreen never announces edits to them); woken immediately when a new light zone is configured. Also serves one-off read-backs queued after a register write (`register_requester_read_back`), regardless of gateway presence

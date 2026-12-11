@@ -54,7 +54,7 @@ static inline void record_undocumented(const uint8_t *data, int len)
 // Source address of a frame (bytes 1-2, big-endian), e.g. 0x0050.
 static inline uint16_t frame_src(const uint8_t *data)
 {
-    return ((uint16_t)data[1] << 8) | data[2];
+    return addr_from_bytes(data[1], data[2]);
 }
 
 // Big enough for any frame or payload as hex: "XX " per byte plus the NUL.
@@ -254,45 +254,42 @@ static const gateway_comms_status_t GATEWAY_COMMS_STATUS[] = {
 
 const char* get_device_name(uint8_t addr_hi, uint8_t addr_lo, char *fallback_buf, size_t buf_size)
 {
-    if (addr_hi == 0xFF && addr_lo == 0xFF) return "Broadcast";
-    if (addr_hi == SELF_DEVICE_ID_HI && addr_lo == SELF_DEVICE_ID_LO) return "Pool Controller ESP32";
-    if (addr_hi == 0x00) {
-        switch (addr_lo) {
-            // Low nibble is the model within a family (upper 12 bits) — see
-            // PROTOCOL.md, Device Addresses. Names for addresses not yet seen
-            // on a bus come from the Touchscreen's own device name table.
-            case 0x40: return "Delta Lighting";
-            case 0x41: return "Connect Lite";
-            case 0x50: return "Touch Screen";
-            case 0x60: return "Relay Board";
-            case 0x61: return "Plus 4 Relay Board";
-            case 0x62: return "Connect 8/10";
-            case 0x63: return "Connect Lite Plus";
-            case 0x6F: return "Internal Channels";
-            case 0x7F: return "All Heaters";
-            case 0x70: return "Genus Heater";
-            case 0x71: return "Viron Heater";
-            case 0x72: return "HiNRG Gas Heater";
-            case 0x74: return "ICI Gas Heater";
-            case 0x80: return "VX Chlorinator TM";
-            case 0x81: return "VX 11S v3 Salt Chlorinator";
-            case 0x82: return "E-Series Chlorinator";
-            case 0x83: return "US VX Chlorinator";
-            case 0x84: return "Viron Chlorinator";
-            case 0x90: return "RolaChem";
-            case 0xA0: return "Viron XT Pump";
-            case 0xA1: return "Solar Pump";
-            case 0xA2: return "Viron Three-speed Pump";
-            case 0xB0: return "Genus II FM Receiver";
-            case 0xB1: return "Wireless Transceiver";
-            case 0xB2: return "RF Handheld Remote";
-            case 0xC0: return "Spa Remote TM";
-            case 0xC1: return "Spa Remote NT";
-            case 0xC2: return "Plus 4 Controller";
-            case 0xD0: return "Solar Controller";
-            case 0xD1: return "Solar Roof Sensor";
-            case 0xF0: return "Internet Gateway";
-        }
+    // Names for addresses not yet seen on a bus come from the Touchscreen's
+    // own device name table (see device_address.h)
+    switch (addr_from_bytes(addr_hi, addr_lo)) {
+        case ADDR_BROADCAST:              return "Broadcast";
+        case ADDR_SELF:                   return "Pool Controller ESP32";
+        case ADDR_DELTA_LIGHTING:         return "Delta Lighting";
+        case ADDR_CONNECT_LITE:           return "Connect Lite";
+        case ADDR_TOUCHSCREEN:            return "Touch Screen";
+        case ADDR_RELAY_BOARD:            return "Relay Board";
+        case ADDR_PLUS4_RELAY_BOARD:      return "Plus 4 Relay Board";
+        case ADDR_CONNECT_8_10:           return "Connect 8/10";
+        case ADDR_CONNECT_LITE_PLUS:      return "Connect Lite Plus";
+        case ADDR_INTERNAL_CHANNELS:      return "Internal Channels";
+        case ADDR_ALL_HEATERS:            return "All Heaters";
+        case ADDR_GENUS_HEATER:           return "Genus Heater";
+        case ADDR_VIRON_HEATER:           return "Viron Heater";
+        case ADDR_HINRG_GAS_HEATER:       return "HiNRG Gas Heater";
+        case ADDR_ICI_GAS_HEATER:         return "ICI Gas Heater";
+        case ADDR_VX_CHLORINATOR_TM:      return "VX Chlorinator TM";
+        case ADDR_VX11S_V3_CHLORINATOR:   return "VX 11S v3 Salt Chlorinator";
+        case ADDR_E_SERIES_CHLORINATOR:   return "E-Series Chlorinator";
+        case ADDR_US_VX_CHLORINATOR:      return "US VX Chlorinator";
+        case ADDR_VIRON_CHLORINATOR:      return "Viron Chlorinator";
+        case ADDR_ROLACHEM:               return "RolaChem";
+        case ADDR_VIRON_XT_PUMP:          return "Viron XT Pump";
+        case ADDR_SOLAR_PUMP:             return "Solar Pump";
+        case ADDR_VIRON_THREE_SPEED_PUMP: return "Viron Three-speed Pump";
+        case ADDR_GENUS_II_FM_RECEIVER:   return "Genus II FM Receiver";
+        case ADDR_WIRELESS_TRANSCEIVER:   return "Wireless Transceiver";
+        case ADDR_RF_HANDHELD_REMOTE:     return "RF Handheld Remote";
+        case ADDR_SPA_REMOTE_TM:          return "Spa Remote TM";
+        case ADDR_SPA_REMOTE_NT:          return "Spa Remote NT";
+        case ADDR_PLUS4_CONTROLLER:       return "Plus 4 Controller";
+        case ADDR_SOLAR_CONTROLLER:       return "Solar Controller";
+        case ADDR_SOLAR_ROOF_SENSOR:      return "Solar Roof Sensor";
+        case ADDR_INTERNET_GATEWAY:       return "Internet Gateway";
     }
     snprintf(fallback_buf, buf_size, "Unknown 0x%02X%02X", addr_hi, addr_lo);
     return fallback_buf;
@@ -302,7 +299,7 @@ const char* get_device_slug(uint8_t addr_hi, uint8_t addr_lo, char *buf, size_t 
 {
     if (buf_size == 0) return buf;
 
-    if (addr_hi == 0xFF && addr_lo == 0xFF) {
+    if (addr_from_bytes(addr_hi, addr_lo) == ADDR_BROADCAST) {
         snprintf(buf, buf_size, "broadcast");
         return buf;
     }
@@ -4583,7 +4580,7 @@ bool decode_message(const uint8_t *data, int len, message_decoder_context_t *ctx
     snprintf(addr_info, sizeof(addr_info), "[%s -> %s]", src_name, dst_name);
 
     // Register source address in the seen-devices registry (skip broadcast)
-    if (!(src_hi == 0xFF && src_lo == 0xFF) && state_lock(ctx, "seen device registry")) {
+    if (frame_src(data) != ADDR_BROADCAST && state_lock(ctx, "seen device registry")) {
         find_or_insert_seen_device_locked(ctx->pool_state, src_hi, src_lo);
         state_unlock(ctx, false);
     }
@@ -4606,7 +4603,7 @@ bool decode_message(const uint8_t *data, int len, message_decoder_context_t *ctx
         }
 
         // Per-device counters (skip broadcast)
-        if (!(src_hi == 0xFF && src_lo == 0xFF)) {
+        if (frame_src(data) != ADDR_BROADCAST) {
             int idx = find_or_insert_seen_device_locked(ctx->pool_state, src_hi, src_lo);
             if (idx >= 0) {
                 if (decoded) ctx->pool_state->seen_devices[idx].decoded_count++;
@@ -4641,22 +4638,22 @@ static bool handle_device_status(
     uint16_t src = frame_src(data);
 
     switch (src) {
-        case 0x0050:  // Touchscreen
+        case ADDR_TOUCHSCREEN:
             return handle_touchscreen_status(data, len, payload, payload_len, addr_info, ctx);
-        case 0x0062:  // Connect 8/10 Controller
+        case ADDR_CONNECT_8_10:
             return handle_heater(data, len, payload, payload_len, addr_info, ctx);
-        case 0x0070:  // Genus Heater
+        case ADDR_GENUS_HEATER:
             return handle_genus_heater_status(data, len, payload, payload_len, addr_info, ctx);
-        case 0x0071:  // Viron Gas Heater
-        case 0x0072:  // HiNRG Gas Heater
-        case 0x0074:  // ICI Gas Heater
+        case ADDR_VIRON_HEATER:
+        case ADDR_HINRG_GAS_HEATER:
+        case ADDR_ICI_GAS_HEATER:
             return handle_gas_heater_status(data, len, payload, payload_len, addr_info, ctx);
-        case 0x0081:  // VX 11S v3 Salt Chlorinator
+        case ADDR_VX11S_V3_CHLORINATOR:
             return handle_vx11s_status(data, len, payload, payload_len, addr_info, ctx);
-        case 0x0084:  // Viron Chlorinator
-        case 0x0090:  // RolaChem
+        case ADDR_VIRON_CHLORINATOR:
+        case ADDR_ROLACHEM:
             return handle_chlor_status(data, len, payload, payload_len, addr_info, ctx);
-        case 0x00F0:  // Internet Gateway
+        case ADDR_INTERNET_GATEWAY:
             return handle_gateway_status(data, len, payload, payload_len, addr_info, ctx);
         default:
             return handle_unknown(data, len, payload, payload_len, addr_info, ctx);
@@ -4769,13 +4766,6 @@ static bool handle_register_data(
     return false;
 }
 
-// Source addresses for routing CMD 0x17. Heater devices sit in 0x0070-0x007E
-// (Genus 0x0070, Viron 0x0071, HiNRG 0x0072, ICI 0x0074); 0x007F is the
-// All Heaters address, which no device sends from.
-#define TEMP_SETTINGS_SRC_TOUCHSCREEN  0x0050
-#define HEATER_ADDR_FIRST              0x0070
-#define HEATER_ADDR_LAST               0x007E
-
 /**
  * Router: Temperature settings (CMD 0x17)
  *
@@ -4794,10 +4784,10 @@ static bool handle_temp_settings(
 {
     uint16_t src = frame_src(data);
 
-    if (src == TEMP_SETTINGS_SRC_TOUCHSCREEN) {
+    if (src == ADDR_TOUCHSCREEN) {
         return handle_temp_setting(data, len, payload, payload_len, addr_info, ctx);
     }
-    if (src >= HEATER_ADDR_FIRST && src <= HEATER_ADDR_LAST) {
+    if (src >= ADDR_HEATER_FIRST && src <= ADDR_HEATER_LAST) {
         return handle_heater_temp_setting(data, len, payload, payload_len, addr_info, ctx);
     }
     return handle_unknown(data, len, payload, payload_len, addr_info, ctx);
