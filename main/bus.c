@@ -388,6 +388,20 @@ int bus_send_bytes(const uint8_t *data, size_t len)
     return result;
 }
 
+// Value of a hex digit, or -1 if c isn't one
+static int hex_digit_value(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static bool is_hex_separator(char c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
 int bus_send_message(const char *hex_string)
 {
     if (hex_string == NULL || hex_string[0] == '\0') {
@@ -399,39 +413,30 @@ int bus_send_message(const char *hex_string)
     int msg_len = 0;
     const char *p = hex_string;
 
-    // Parse hex string into bytes
-    while (*p != '\0' && msg_len < (int)sizeof(msg_buf)) {
-        // Skip whitespace
-        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+    // Parse hex string into bytes: pairs of hex digits, optionally separated
+    for (;;) {
+        while (is_hex_separator(*p)) {
             p++;
         }
         if (*p == '\0') break;
 
-        // Parse two hex digits
-        char hex_byte[3] = {0};
-        if (*p != '\0') {
-            hex_byte[0] = *p++;
-        } else {
+        if (msg_len == (int)sizeof(msg_buf)) {
+            ESP_LOGE(TAG, "bus_send_message: longer than %d bytes", BUS_MESSAGE_MAX_SIZE);
+            return -1;
+        }
+        if (p[1] == '\0' || is_hex_separator(p[1])) {
             ESP_LOGE(TAG, "bus_send_message: incomplete hex byte at position %d", msg_len);
             return -1;
         }
-        if (*p != '\0' && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
-            hex_byte[1] = *p++;
-        } else {
-            ESP_LOGE(TAG, "bus_send_message: incomplete hex byte at position %d", msg_len);
-            return -1;
-        }
-
-        // Convert to byte
-        char *endptr;
-        unsigned long val = strtoul(hex_byte, &endptr, 16);
-        if (endptr != hex_byte + 2) {
+        int hi = hex_digit_value(p[0]);
+        int lo = hex_digit_value(p[1]);
+        if (hi < 0 || lo < 0) {
             ESP_LOGE(TAG, "bus_send_message: invalid hex at position %d ('%c%c')",
-                     msg_len, hex_byte[0], hex_byte[1]);
+                     msg_len, p[0], p[1]);
             return -1;
         }
-
-        msg_buf[msg_len++] = (uint8_t)val;
+        msg_buf[msg_len++] = (uint8_t)((hi << 4) | lo);
+        p += 2;
     }
 
     if (msg_len == 0) {

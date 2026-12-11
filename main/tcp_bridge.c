@@ -49,10 +49,6 @@ static vprintf_like_t s_original_vprintf = NULL;
 // task each loop. An aligned bool is read and written atomically on this core.
 static volatile bool s_enabled = TCP_BRIDGE_DEFAULT_ON;
 
-// Stop coordination
-static volatile bool s_stop_requested = false;
-static SemaphoreHandle_t s_stopped_sem = NULL;
-
 /**
  * Send data to the TCP client under the client mutex.
  * All sends to client_sock must go through this to prevent interleaving
@@ -224,7 +220,7 @@ static void tcp_bridge_task(void *pvParameters)
     TickType_t listen_retry_at = 0;
 
     // Main loop - always reads UART, optionally bridges to TCP client
-    while (!s_stop_requested) {
+    for (;;) {
         // Open or close the listener to follow the enabled setting. A failed
         // open is retried later rather than waited on: this task also reads
         // the bus, which must never stall.
@@ -407,21 +403,6 @@ static void tcp_bridge_task(void *pvParameters)
 
         vTaskDelay(pdMS_TO_TICKS(1));
     }
-
-    // Cleanup on graceful stop
-    tcp_bridge_set_log_client(-1);
-    if (client_sock >= 0) {
-        shutdown(client_sock, SHUT_RDWR);
-        close(client_sock);
-    }
-    if (listen_sock >= 0) {
-        close(listen_sock);
-    }
-    s_bridge_task_handle = NULL;
-    if (s_stopped_sem) {
-        xSemaphoreGive(s_stopped_sem);
-    }
-    vTaskDelete(NULL);
 }
 
 void tcp_bridge_init(void)
@@ -469,14 +450,6 @@ esp_err_t tcp_bridge_start(const tcp_bridge_config_t *config)
     // Initialize framing buffer
     framing_init(&s_framing_buffer);
 
-    // Create stop semaphore and reset flag
-    s_stop_requested = false;
-    s_stopped_sem = xSemaphoreCreateBinary();
-    if (!s_stopped_sem) {
-        ESP_LOGE(TAG, "Failed to create stopped semaphore");
-        return ESP_ERR_NO_MEM;
-    }
-
     // Initialize log forwarding
     if (!s_log_mutex) {
         s_log_mutex = xSemaphoreCreateMutex();
@@ -507,42 +480,5 @@ esp_err_t tcp_bridge_start(const tcp_bridge_config_t *config)
     }
 
     ESP_LOGI(TAG, "TCP bridge started successfully");
-    return ESP_OK;
-}
-
-esp_err_t tcp_bridge_stop(void)
-{
-    if (s_bridge_task_handle == NULL) {
-        ESP_LOGW(TAG, "TCP bridge not running");
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    // Signal the task to exit and wait for it to finish
-    s_stop_requested = true;
-    if (s_stopped_sem) {
-        if (xSemaphoreTake(s_stopped_sem, pdMS_TO_TICKS(3000)) != pdTRUE) {
-            ESP_LOGW(TAG, "TCP bridge task did not exit cleanly, forcing delete");
-            if (s_bridge_task_handle != NULL) {
-                vTaskDelete(s_bridge_task_handle);
-                s_bridge_task_handle = NULL;
-            }
-        }
-        vSemaphoreDelete(s_stopped_sem);
-        s_stopped_sem = NULL;
-    }
-    s_stop_requested = false;
-
-    // Restore original vprintf and clean up log mutex — safe now that the task has exited
-    // and can no longer be inside tcp_bridge_vprintf holding s_log_mutex
-    if (s_original_vprintf) {
-        esp_log_set_vprintf(s_original_vprintf);
-        s_original_vprintf = NULL;
-    }
-    if (s_log_mutex) {
-        vSemaphoreDelete(s_log_mutex);
-        s_log_mutex = NULL;
-    }
-
-    ESP_LOGI(TAG, "TCP bridge stopped");
     return ESP_OK;
 }

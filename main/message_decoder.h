@@ -65,12 +65,8 @@ const char* get_device_slug(uint8_t addr_hi, uint8_t addr_lo, char *buf, size_t 
  */
 const char* get_gateway_comms_status_text(uint16_t code);
 
-// External constant arrays. LIGHTING_COLOR_NAMES lives in lighting_colors.c;
-// the channel state names and helpers are declared in pool_state.h.
-extern const char *LIGHTING_COLOR_NAMES[];
-
-// Constant counts
-#define LIGHTING_COLOR_COUNT 51
+// LIGHTING_COLOR_NAMES (lighting_colors.c), and the channel state names and
+// helpers, are declared in pool_state.h.
 
 /**
  * Get channel type name from type code
@@ -202,9 +198,9 @@ typedef enum {
     REG_ID_HEATER1_ONOFF        = 0xE6,  // Heater 1 on/off state
     REG_ID_HEATER1_POOL_SETPOINT = 0xE7,  // Pool temperature setpoint (Heater 1)
     REG_ID_HEATER1_SPA_SETPOINT  = 0xE8,  // Spa temperature setpoint (Heater 1)
-    REG_ID_HEATER2_ONOFF         = 0xE9,  // Heater 2 on/off state — tentative, see PROTOCOL.md Appendix A
+    REG_ID_HEATER2_ONOFF         = 0xE9,  // Heater 2 on/off state
     REG_ID_HEATER2_POOL_SETPOINT = 0xEA,  // Heater 2 pool setpoint
-    REG_ID_HEATER2_SPA_SETPOINT  = 0xEB,  // Heater 2 spa setpoint — tentative, see PROTOCOL.md Appendix A
+    REG_ID_HEATER2_SPA_SETPOINT  = 0xEB,  // Heater 2 spa setpoint
     REG_ID_CHLOR_CELL_RUNNING_TIME = 0xE0,  // Cell running time in hours (slot 0x0B, Viron Chlorinator), 4-byte LE
     REG_ID_CHLOR_LOW_SALT_RUNNING_TIME = 0xE1,  // Low salt cell running time in hours (slot 0x0B, Viron Chlorinator), 4-byte LE
     REG_ID_CHLOR_LOWEST_PH         = 0xE2,  // Lowest pH measured × 10 (slot 0x0B, Viron Chlorinator), 2-byte LE

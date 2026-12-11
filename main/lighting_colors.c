@@ -12,7 +12,7 @@
 
 #include "pool_state.h"
 
-const char *LIGHTING_COLOR_NAMES[LIGHTING_COLOR_COUNT] = {
+const char *const LIGHTING_COLOR_NAMES[LIGHTING_COLOR_COUNT] = {
     "Unknown",           // 0
     "Red",               // 1
     "Orange",            // 2

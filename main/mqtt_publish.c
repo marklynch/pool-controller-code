@@ -623,7 +623,7 @@ void mqtt_publish_channel(const pool_state_t *current_state, uint8_t channel_id)
 
     if (payload) {
         mqtt_publish(topic, payload, 0, true);
-        free(payload);
+        cJSON_free(payload);
     }
 
     // Update last published state
@@ -666,7 +666,7 @@ void mqtt_publish_system_power(void)
 
     if (payload) {
         mqtt_publish(topic, payload, 0, true);
-        free(payload);
+        cJSON_free(payload);
     }
 }
 
@@ -682,7 +682,7 @@ void mqtt_publish_system_energy(double energy_kwh)
 
     if (payload) {
         mqtt_publish(topic, payload, 0, true);
-        free(payload);
+        cJSON_free(payload);
     }
 }
 
@@ -702,7 +702,7 @@ void mqtt_publish_channel_energy(uint8_t channel_id, double energy_kwh)
 
     if (payload) {
         mqtt_publish(topic, payload, 0, true);
-        free(payload);
+        cJSON_free(payload);
     }
 }
 
@@ -793,7 +793,7 @@ void mqtt_publish_light(const pool_state_t *current_state, uint8_t zone)
 
     if (payload) {
         mqtt_publish(topic, payload, 0, true);
-        free(payload);
+        cJSON_free(payload);
     }
 
     // Update last published state
@@ -1020,7 +1020,7 @@ void mqtt_publish_pump_energy(double energy_kwh)
 
     if (payload) {
         mqtt_publish(topic, payload, 0, true);
-        free(payload);
+        cJSON_free(payload);
     }
 }
 
@@ -1143,7 +1143,7 @@ void mqtt_publish_valve(const pool_state_t *current_state, uint8_t valve_num)
 
     if (payload) {
         mqtt_publish(topic, payload, 0, true);
-        free(payload);
+        cJSON_free(payload);
     }
 
     // Update last published state
