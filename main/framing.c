@@ -43,6 +43,27 @@ static void framing_resync_one_byte(framing_buffer_t *fb, uint8_t *out_frame, in
     fb->len--;
 }
 
+static const char *const FRAMING_RESULT_NAMES[FRAMING_RESULT_COUNT] = {
+    [FRAMING_NEED_MORE_DATA]      = "need_more_data",
+    [FRAMING_NO_START_BYTE]       = "no_start",
+    [FRAMING_BAD_HEADER_CHECKSUM] = "header_checksum",
+    [FRAMING_BAD_FRAME_TYPE]      = "bad_frame_type",
+    [FRAMING_BAD_LENGTH]          = "bad_length",
+    [FRAMING_BAD_END_BYTE]        = "bad_end",
+    [FRAMING_BAD_DATA_CHECKSUM]   = "data_checksum",
+    [FRAMING_FRAME_READY]         = "frame_ready",
+    [FRAMING_BUFFER_OVERFLOW]     = "buffer_overflow",
+};
+
+const char *framing_result_name(framing_result_t result, char *buf, size_t buf_size)
+{
+    if ((unsigned)result < FRAMING_RESULT_COUNT && FRAMING_RESULT_NAMES[result]) {
+        return FRAMING_RESULT_NAMES[result];
+    }
+    snprintf(buf, buf_size, "result_%d", (int)result);
+    return buf;
+}
+
 framing_packet_type_t framing_classify_packet(uint8_t frame_type_hi, uint8_t frame_type_lo)
 {
     if (frame_type_hi == FRAMING_TYPE_WITH_DATA && frame_type_lo == 0x00) {

@@ -55,18 +55,10 @@ static const char* get_test_device_name(uint16_t addr) {
     return "Unknown";
 }
 
-// Resync type name — must match the resync category keys surfaced elsewhere
-// (pool_state resyncs_* fields and the /status JSON).
+// Resync type name, the same one /status uses as its counter key
 static const char* resync_name(framing_result_t r) {
-    switch (r) {
-        case FRAMING_NO_START_BYTE:       return "no_start";
-        case FRAMING_BAD_HEADER_CHECKSUM: return "header_checksum";
-        case FRAMING_BAD_FRAME_TYPE:      return "bad_frame_type";
-        case FRAMING_BAD_LENGTH:          return "bad_length";
-        case FRAMING_BAD_END_BYTE:        return "bad_end";
-        case FRAMING_BAD_DATA_CHECKSUM:   return "data_checksum";
-        default:                          return "?";
-    }
+    static char buf[24];
+    return framing_result_name(r, buf, sizeof(buf));
 }
 
 static char actual_out[8192];
