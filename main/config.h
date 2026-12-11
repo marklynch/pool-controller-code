@@ -202,7 +202,6 @@
 // General Timeouts
 #define MUTEX_TIMEOUT_MS               100     // Timeout for acquiring mutexes
 #define TASK_DELAY_MS                  1000    // Standard task delay
-#define LOOPBACK_DETECTION_MS          500     // Window to detect echo of own TX messages on the bus
 
 // OTA Update
 #define OTA_REBOOT_DELAY_MS            2000    // Delay before reboot after OTA

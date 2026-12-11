@@ -837,7 +837,7 @@ void test_light_color_unknown(void)
 // ======================================================
 
 // The frame unconditionally claims this firmware's own device address,
-// 0xAC1D (Pool Controller ESP32) — see SELF_DEVICE_ID_HI/LO in pool_state.h.
+// 0xAC1D (Pool Controller ESP32) — see SELF_DEVICE_ID_HI/LO in framing.h.
 void test_channel_mode_high_speed(void)
 {
     send_cmd("channel/1/mode/set", "High");

@@ -4539,9 +4539,8 @@ static __attribute__((noinline)) void log_rx_frame(const uint8_t *data, int len)
 
 // This function assumes the framing layer has validated that the message buffer
 // has valid checksums, start and stop bytes etc. It does not repeat the validation.
-// Note also that this function can be called directly by the test harness and from 
-// the TX-echo path - in these cases it is incumbent on the caller to ensure that
-// messages are valid.
+// Note also that this function can be called directly by the test harness - in
+// that case it is incumbent on the caller to ensure that messages are valid.
 bool decode_message(const uint8_t *data, int len, message_decoder_context_t *ctx)
 {
     if (!ctx || !ctx->pool_state) {

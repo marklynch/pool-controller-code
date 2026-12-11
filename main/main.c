@@ -271,7 +271,6 @@ void app_main(void)
         .uart_write = bus_send_message,
         .decode_message = decode_wrapper,
         .led_flash_rx = led_flash_rx,
-        .led_flash_tx = led_flash_tx,
         .on_resync = resync_wrapper,
     };
     esp_err_t bridge_err = tcp_bridge_start(&bridge_config);

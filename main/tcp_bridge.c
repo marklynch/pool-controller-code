@@ -29,11 +29,6 @@ _Static_assert(TCP_UART_BUFFER_SIZE <= BUS_MESSAGE_MAX_SIZE,
                "TCP_UART_BUFFER_SIZE must not exceed BUS_MESSAGE_MAX_SIZE, or the "
                "post-overflow re-add of a UART chunk in the bridge task can fail");
 
-// Loopback tracking for TX echo detection
-static uint8_t s_last_tx_msg[BUS_MESSAGE_MAX_SIZE];
-static int s_last_tx_len = 0;
-static TickType_t s_last_tx_time = 0;
-
 // Bridge configuration (copied from user config)
 static tcp_bridge_config_t s_config = {0};
 
@@ -324,25 +319,11 @@ static void tcp_bridge_task(void *pvParameters)
             framing_result_t result;
             while ((result = framing_process_next(&s_framing_buffer, frame, &frame_len)) != FRAMING_NEED_MORE_DATA) {
                 if (result == FRAMING_FRAME_READY) {
-                    bool is_loopback = false;
-                    if (s_last_tx_len > 0 && frame_len == s_last_tx_len) {
-                        TickType_t time_since_tx = xTaskGetTickCount() - s_last_tx_time;
-                        if (time_since_tx < pdMS_TO_TICKS(LOOPBACK_DETECTION_MS)) {
-                            if (memcmp(frame, s_last_tx_msg, frame_len) == 0) {
-                                is_loopback = true;
-                                char hexLine[3 * BUS_MESSAGE_MAX_SIZE + 1];
-                                framing_format_hex(frame, frame_len, hexLine, sizeof(hexLine));
-                                ESP_LOGI(TAG, "RX LOOPBACK (our TX echoed): %s", hexLine);
-                                s_last_tx_len = 0;
-                            }
-                        }
-                    }
-
                     // The client sees the frame via the decoder's "RX MSG" log
                     // line (mirrored over TCP), so it is not sent bare as well.
-                    if (!is_loopback) {
-                        s_config.decode_message(frame, frame_len);
-                    }
+                    // A frame the client sent comes back as its bus echo and
+                    // is decoded here like any other.
+                    s_config.decode_message(frame, frame_len);
                 } else if (s_config.on_resync) {
                     // Map each framing failure to its own resync category so the
                     // status page can show a per-type breakdown. The framing layer
@@ -391,48 +372,15 @@ static void tcp_bridge_task(void *pvParameters)
                         if (line_pos > 0) {
                             line_buf[line_pos] = '\0';
 
-                            // Parse hex string for loopback tracking (before sending)
-                            s_last_tx_len = 0;
-                            const char *p = line_buf;
-                            while (*p != '\0' && s_last_tx_len < (int)sizeof(s_last_tx_msg)) {
-                                // Skip whitespace
-                                while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-                                if (*p == '\0') break;
-
-                                // Parse two hex digits
-                                if (p[0] && p[1]) {
-                                    char hex_byte[3] = {p[0], p[1], 0};
-                                    unsigned long val = strtoul(hex_byte, NULL, 16);
-                                    s_last_tx_msg[s_last_tx_len++] = (uint8_t)val;
-                                    p += 2;
-                                } else {
-                                    break;
-                                }
-                            }
-
-                            // Store timestamp for loopback verification
-                            s_last_tx_time = xTaskGetTickCount();
-
                             // Parse and send the hex string
                             int sent = s_config.uart_write(line_buf);
                             bool client_kept = true;
                             if (sent > 0) {
                                 const char *ok_msg = "OK - sent\r\n";
                                 client_kept = send_to_client(client_sock, ok_msg, strlen(ok_msg));
-
-                                // Decode the sent message (will be logged via custom vprintf)
-                                if (s_config.decode_message && s_last_tx_len > 0) {
-                                    s_config.decode_message(s_last_tx_msg, s_last_tx_len);
-                                }
-
-                                // Flash TX LED if callback provided
-                                if (s_config.led_flash_tx) {
-                                    s_config.led_flash_tx();
-                                }
                             } else {
                                 const char *err_msg = "ERROR - invalid hex string or bus send failed\r\n";
                                 client_kept = send_to_client(client_sock, err_msg, strlen(err_msg));
-                                s_last_tx_len = 0;  // Clear on error
                             }
 
                             line_pos = 0;  // Reset for next line
