@@ -310,8 +310,7 @@ The device counts all bus traffic. The totals are shown in the **Messages** and 
   "bad_length": 0,
   "bad_end": 0,
   "data_checksum": 0,
-  "buffer_overflow": 0,
-  "unexpected": 0
+  "buffer_overflow": 0
 }
 ```
 
@@ -333,7 +332,6 @@ Each device in the `/status` `devices` array has its own `message_counts` with t
 | `bad_end` | No END byte (`0x03`) at the position the length field gives; resynced by one byte |
 | `data_checksum` | Data checksum didn't match; resynced by one byte |
 | `buffer_overflow` | The reassembly buffer filled without a complete frame; buffer cleared |
-| `unexpected` | Any other reason. This shouldn't happen, so please report it |
 
 Resyncs count recovery *events*, not messages. One corrupt stretch of bytes can add one resync for each byte stepped over, while a single short glitch usually costs one. Treat them as signs of bus corruption rather than exact message counts. The discarded bytes are also captured on the Unknown Messages page, labelled with the resync type.
 

@@ -951,15 +951,14 @@ static esp_err_t status_get_handler(httpd_req_t *req)
 
     // Frame resync counters (bridge reassembly layer; see pool_state.h)
     cJSON *resyncs = cJSON_CreateObject();
-    cJSON_AddNumberToObject(resyncs, "total",           state.resyncs_total);
-    cJSON_AddNumberToObject(resyncs, "no_start",        state.resyncs_no_start);
-    cJSON_AddNumberToObject(resyncs, "header_checksum", state.resyncs_bad_header_checksum);
-    cJSON_AddNumberToObject(resyncs, "bad_frame_type",  state.resyncs_bad_frame_type);
-    cJSON_AddNumberToObject(resyncs, "bad_length",      state.resyncs_bad_length);
-    cJSON_AddNumberToObject(resyncs, "bad_end",         state.resyncs_bad_end);
-    cJSON_AddNumberToObject(resyncs, "data_checksum",   state.resyncs_bad_data_checksum);
-    cJSON_AddNumberToObject(resyncs, "buffer_overflow", state.resyncs_buffer_overflow);
-    cJSON_AddNumberToObject(resyncs, "unexpected",      state.resyncs_unexpected);
+    cJSON_AddNumberToObject(resyncs, "total", state.resyncs_total);
+    for (int r = 0; r < FRAMING_RESULT_COUNT; r++) {
+        if (framing_result_is_resync(r)) {
+            char name_buf[24];
+            cJSON_AddNumberToObject(resyncs, framing_result_name(r, name_buf, sizeof(name_buf)),
+                                    state.resyncs[r]);
+        }
+    }
     cJSON_AddItemToObject(root, "resyncs", resyncs);
 
     // Devices observed on the bus
@@ -2187,7 +2186,8 @@ static esp_err_t unknown_msgs_json_handler(httpd_req_t *req)
         }
 
         cJSON_AddBoolToObject(obj,   "is_error",   e->is_error);
-        cJSON_AddStringToObject(obj, "reason",     unknown_reason_str(e->reason));
+        char reason_buf[24];
+        cJSON_AddStringToObject(obj, "reason",     unknown_entry_reason(e, reason_buf, sizeof(reason_buf)));
         cJSON_AddNumberToObject(obj, "raw_len",    (double)e->raw_len);
         cJSON_AddNumberToObject(obj, "hits",       (double)e->hit_count);
         cJSON_AddNumberToObject(obj, "first_seen", (double)e->first_seen);
@@ -2267,7 +2267,7 @@ static const char UNKNOWN_MSGS_PAGE[] =
     // From -> to: source name (+ reason tag) over both addresses
     "const who=mkEl('td');"
     "who.appendChild(document.createTextNode((e.src_name||e.src)+' \\u2192 '+(e.dst_name||e.dst)));"
-    "if(e.reason!=='unhandled')who.appendChild(mkEl('span',e.reason,'tag'+(e.is_error?' err':'')));"
+    "if(e.reason!=='unhandled')who.appendChild(mkEl('span',e.reason.replace(/_/g,' '),'tag'+(e.is_error?' err':'')));"
     "who.appendChild(mkEl('div',e.src+' \\u2192 '+e.dst,'mono muted'));"
     "tr.appendChild(who);"
     "tr.appendChild(mkEl('td',e.cmd,'mono'));"

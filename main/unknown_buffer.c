@@ -1,6 +1,7 @@
 #include "unknown_buffer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
@@ -36,7 +37,7 @@ void unknown_buffer_init(void)
 // `UNKNOWN_BUFFER_MAX_RAW_BYTES`, this means we can't distinguish between two different
 // frames that only differ in the bytes after `UNKNOWN_BUFFER_MAX_RAW_BYTES`. This is a
 // known limitation of this implementation.
-void unknown_buffer_record(const uint8_t *data, int len, unknown_reason_t reason)
+static void record(const uint8_t *data, int len, unknown_reason_t reason, framing_result_t resync)
 {
     if (!s_mutex || !data || len <= 0) return;
 
@@ -48,6 +49,7 @@ void unknown_buffer_record(const uint8_t *data, int len, unknown_reason_t reason
 
     for (int i = 0; i < s_count; i++) {
         if (s_entries[i].reason == reason &&
+            s_entries[i].resync == resync &&
             s_entries[i].raw_len == (uint16_t)len &&
             memcmp(s_entries[i].raw, data, (size_t)store_len) == 0) {
             s_entries[i].hit_count++;
@@ -79,27 +81,35 @@ void unknown_buffer_record(const uint8_t *data, int len, unknown_reason_t reason
     e->first_seen = now;
     e->last_seen  = now;
     e->reason     = reason;
+    e->resync     = resync;
     e->is_error   = reason_is_framing_error(reason);
 
     xSemaphoreGive(s_mutex);
 }
 
-const char *unknown_reason_str(unknown_reason_t reason)
+void unknown_buffer_record(const uint8_t *data, int len, unknown_reason_t reason)
 {
-    switch (reason) {
-        case UNKNOWN_REASON_UNHANDLED:       return "unhandled";
+    // A non-resync entry's result is never read; NEED_MORE_DATA keeps it uniform
+    // for the match above
+    record(data, len, reason, FRAMING_NEED_MORE_DATA);
+}
+
+void unknown_buffer_record_resync(const uint8_t *data, int len, framing_result_t result)
+{
+    record(data, len, UNKNOWN_REASON_RESYNC, result);
+}
+
+const char *unknown_entry_reason(const unknown_entry_t *entry, char *buf, size_t buf_size)
+{
+    switch (entry->reason) {
+        case UNKNOWN_REASON_UNHANDLED:            return "unhandled";
         case UNKNOWN_REASON_UNDOCUMENTED_PAYLOAD: return "undocumented";
-        case UNKNOWN_REASON_NO_START:        return "no start";
-        case UNKNOWN_REASON_BUFFER_OVERFLOW: return "overflow";
-        case UNKNOWN_REASON_BAD_FRAMING:     return "bad framing";
-        case UNKNOWN_REASON_HEADER_CHECKSUM: return "header checksum";
-        case UNKNOWN_REASON_DATA_CHECKSUM:   return "data checksum";
-        case UNKNOWN_REASON_BAD_FRAME_TYPE:  return "bad frame type";
-        case UNKNOWN_REASON_BAD_LENGTH:      return "bad length";
-        case UNKNOWN_REASON_BAD_END:         return "bad end";
-        case UNKNOWN_REASON_UNEXPECTED:      return "unexpected";
-        default:                             return "error";
+        case UNKNOWN_REASON_BAD_FRAMING:          return "bad_framing";
+        case UNKNOWN_REASON_RESYNC:
+            return framing_result_name(entry->resync, buf, buf_size);
     }
+    snprintf(buf, buf_size, "reason_%d", (int)entry->reason);
+    return buf;
 }
 
 void unknown_buffer_clear(void)

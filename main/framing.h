@@ -29,7 +29,26 @@ typedef enum {
     FRAMING_BAD_END_BYTE,          // end byte not 0x03, resynced by 1
     FRAMING_BAD_DATA_CHECKSUM,     // data checksum mismatch, resynced by 1
     FRAMING_FRAME_READY,           // valid frame written to out_frame
+    FRAMING_BUFFER_OVERFLOW,       // buffer filled without a complete frame, cleared. Never
+                                   // returned by framing_process_next: the bridge reports it
+                                   // when framing_add_bytes refuses a chunk
+    FRAMING_RESULT_COUNT
 } framing_result_t;
+
+// True for the results that discard bytes (every one but NEED_MORE_DATA and
+// FRAME_READY), which the status page counts and the Unknown Messages page
+// captures
+static inline bool framing_result_is_resync(framing_result_t result)
+{
+    return result != FRAMING_NEED_MORE_DATA && result != FRAMING_FRAME_READY;
+}
+
+/**
+ * Name of a result, e.g. "no_start" or "header_checksum": the /status resync
+ * counter key and the Unknown Messages page's reason. Formats "result_<n>" in
+ * `buf` for a value outside the enum.
+ */
+const char *framing_result_name(framing_result_t result, char *buf, size_t buf_size);
 
 // The frame type bytes (offsets 5-6) determine the shape of the rest of the
 // frame. A frame with data (0x80 0x00) always carries a data-checksum byte

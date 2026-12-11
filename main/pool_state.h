@@ -2,6 +2,7 @@
 #define POOL_STATE_H
 
 #include "config.h"
+#include "framing.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include <stdint.h>
@@ -406,16 +407,11 @@ typedef struct {
     // byte-level recovery events, not messages: the discarded bytes never reach
     // the decoder, so they are tracked separately from messages_* above. A clean
     // stutter typically costs one resync; sustained noise costs one per byte
-    // stepped. resyncs_total is the sum of the per-type counters below.
+    // stepped. resyncs counts each kind, indexed by framing_result_t (only
+    // the results framing_result_is_resync() accepts are ever counted), and
+    // resyncs_total is their sum.
     uint32_t resyncs_total;
-    uint32_t resyncs_no_start;            // No START (0x02) in buffer; run discarded
-    uint32_t resyncs_bad_header_checksum; // Header checksum (byte 9) mismatch
-    uint32_t resyncs_bad_frame_type;      // Frame type bytes (5-6) not 80 00 or 00 00
-    uint32_t resyncs_bad_length;          // Length field (byte 8) out of range
-    uint32_t resyncs_bad_end;             // End byte != 0x03 at declared length
-    uint32_t resyncs_bad_data_checksum;   // Data checksum mismatch
-    uint32_t resyncs_buffer_overflow;     // Buffer filled without a complete frame
-    uint32_t resyncs_unexpected;          // Resync for unexpected reason - this should be investigated
+    uint32_t resyncs[FRAMING_RESULT_COUNT];
 
     // Timers (up to MAX_TIMERS)
     timer_state_t timers[MAX_TIMERS];

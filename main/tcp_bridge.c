@@ -306,7 +306,7 @@ static void tcp_bridge_task(void *pvParameters)
                 // Hand the unparseable buffer contents to the resync callback
                 // (for unknown_buffer capture) before discarding them.
                 if (s_config.on_resync) {
-                    s_config.on_resync(TCP_BRIDGE_RESYNC_BUFFER_OVERFLOW,
+                    s_config.on_resync(FRAMING_BUFFER_OVERFLOW,
                                        s_framing_buffer.buffer, s_framing_buffer.len);
                 }
                 framing_init(&s_framing_buffer);
@@ -325,27 +325,10 @@ static void tcp_bridge_task(void *pvParameters)
                     // is decoded here like any other.
                     s_config.decode_message(frame, frame_len);
                 } else if (s_config.on_resync) {
-                    // Map each framing failure to its own resync category so the
-                    // status page can show a per-type breakdown. The framing layer
-                    // hands back the bytes that triggered every resync (frame/
-                    // frame_len), so all types are capturable in the unknown buffer.
-                    switch (result) {
-                        case FRAMING_NO_START_BYTE:
-                            s_config.on_resync(TCP_BRIDGE_RESYNC_NO_START, frame, frame_len); break;
-                        case FRAMING_BAD_HEADER_CHECKSUM:
-                            s_config.on_resync(TCP_BRIDGE_RESYNC_BAD_HEADER_CHECKSUM, frame, frame_len); break;
-                        case FRAMING_BAD_FRAME_TYPE:
-                            s_config.on_resync(TCP_BRIDGE_RESYNC_BAD_FRAME_TYPE, frame, frame_len); break;
-                        case FRAMING_BAD_LENGTH:
-                            s_config.on_resync(TCP_BRIDGE_RESYNC_BAD_LENGTH, frame, frame_len); break;
-                        case FRAMING_BAD_END_BYTE:
-                            s_config.on_resync(TCP_BRIDGE_RESYNC_BAD_END, frame, frame_len); break;
-                        case FRAMING_BAD_DATA_CHECKSUM:
-                            s_config.on_resync(TCP_BRIDGE_RESYNC_BAD_DATA_CHECKSUM, frame, frame_len); break;
-                        default:
-                            // FRAMING_NEED_MORE_DATA / FRAMING_FRAME_READY handled above
-                            break;
-                    }
+                    // The framing layer hands back the bytes that triggered
+                    // every resync (frame/frame_len), so all of them can be
+                    // captured in the unknown buffer
+                    s_config.on_resync(result, frame, frame_len);
                 }
             }
         }
