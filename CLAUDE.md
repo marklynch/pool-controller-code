@@ -37,7 +37,8 @@ Requires ESP-IDF v5.5+ with environment sourced (`. $IDF_PATH/export.sh`).
 - **mqtt_poolclient.c/.h**: MQTT client lifecycle and connection management
 - **mqtt_publish.c/.h**: MQTT publishing functions for pool state updates
 - **mqtt_discovery.c/.h**: Home Assistant MQTT discovery integration
-- **mqtt_commands.c/.h**: MQTT command subscription and handling
+- **mqtt_commands.c/.h**: MQTT command subscription and handling. One table, `COMMANDS`, lists every command topic (`"channel/%d/set"`, with the range of its `%d`) and its handler; it drives both the subscriptions taken on each connect and the dispatch of incoming messages, so a new command is one row. Includes the device-management commands (update, reboot, entity reset)
+- **mqtt_topic.c/.h**: Formats this device's topics, `pool/<device id>/<suffix>` (`mqtt_topic`), and strips that prefix from an incoming topic (`mqtt_topic_suffix`). Host-tested
 - **firmware_update.c/.h**: GitHub release checker + pull-based OTA. Periodically reads the repo's recent release tags from the streamed `releases.atom` feed (latest + prior versions), compares the newest against the running build, and can install any tracked release's update binary over HTTPS (`esp_https_ota`). Exposes status + the version list to the web UI and the Home Assistant `update` entity. All checks run in its check task; the web and HA buttons only wake it (`firmware_update_request_check`). The periodic check can be turned off (NVS `fw_update/auto_check`), but the task keeps its schedule for the usage ping
 - **firmware_version.c/.h**: Version tag parsing and ordering (`v1.22.1 < v2.0.0-rc1 < v2.0.0`, `git describe` suffixes ignored) and the choice of release to offer: the newest stable one, or for an installed release candidate the newest release not older than it. Pure C, host-tested
 - **usage_report.c/.h**: Anonymous usage ping (`POST {"id","v"}` to `USAGE_REPORT_URL`), sent from the `firmware_update` check task on its fixed schedule only (shortly after boot, then every 12 h, whether or not automatic release checks are on) — never on a requested "check now". The install ID is 8 random bytes in NVS (`usage/id`), never derived from the MAC or serial. On by default; the enabled flag (`usage/enabled`) is set from the update page. Opting out sets `usage/del_pending`, and the check task (woken via `firmware_update_wake`) sends `DELETE USAGE_REPORT_URL/<id>` until the server confirms; the ID is kept. Pings are fire-and-forget: no retries, failures logged at debug level. The Cloudflare Worker + D1 backend (serving `api.poolcontrol.io`) lives in `api/`
@@ -104,9 +105,11 @@ main.c
   │     └─> bus (send CMD 0x0A)
   ├─> mqtt_poolclient (MQTT connection)
   │     ├─> mqtt_discovery (Home Assistant integration)
-  │     ├─> mqtt_commands (handle MQTT commands)
+  │     ├─> mqtt_commands (subscribe to and handle MQTT commands)
+  │     │     ├─> mqtt_topic (format and match command topics)
+  │     │     ├─> firmware_update, mqtt_discovery (device-management commands)
   │     │     └─> register_requester (read a register back after writing it)
-  │     └─> firmware_update (publish update state, handle install command)
+  │     └─> firmware_update (publish update state on connect)
   ├─> usage_report (load/create the anonymous install ID)
   ├─> firmware_update (GitHub release check + pull OTA)
   │     ├─> firmware_version (order tags, pick the release to offer)

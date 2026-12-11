@@ -7,10 +7,15 @@
 #include "bus.h"
 #include "register_requester.h"
 #include "channel_power.h"
+#include "mqtt_topic.h"
+#include "mqtt_discovery.h"
+#include "firmware_update.h"
+#include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_log.h"
 #include <string.h>
 #include <stdlib.h>
-#include <ctype.h>
 #include <inttypes.h>
 
 static const char *TAG = "MQTT_COMMANDS";
@@ -41,11 +46,6 @@ static void handle_channel_command(int channel_id, const char *payload, int payl
     ESP_LOGI(TAG, "Channel %d command: %.*s", channel_id, payload_len, payload);
 
     uint8_t channel_idx = channel_id - 1;
-
-    if (channel_idx >= MAX_CHANNELS) {
-        ESP_LOGE(TAG, "Channel %d out of range", channel_id);
-        return;
-    }
 
     // Build toggle command
     // Pattern: 02 AC 1D FF FF 80 00 10 0D 66 [CHANNEL_IDX] [CHECKSUM] 03
@@ -159,7 +159,7 @@ static void handle_channel_power_command(int channel_id, const char *payload, in
 // channel. Local-only config like the per-channel estimate, so no bus write
 // and no read-back; persist and republish immediately. Needs no pool state,
 // hence no mutex.
-static void handle_system_power_command(const char *payload, int payload_len)
+static void handle_system_power_command(int index, const char *payload, int payload_len)
 {
     uint16_t watts;
     if (!parse_watts_payload(payload, payload_len, &watts)) {
@@ -259,7 +259,7 @@ static void handle_light_color_command(int zone, const char *payload, int payloa
     send_uart_command(cmd, sizeof(cmd));
 }
 
-static void handle_light_resync_command(int zone)
+static void handle_light_resync_command(int zone, const char *payload, int payload_len)
 {
     uint8_t zone_idx = zone - 1;
 
@@ -286,7 +286,7 @@ static void handle_light_resync_command(int zone)
 // Heater Control
 // ======================================================
 
-static void handle_heater_command(const char *payload, int payload_len, int index)
+static void handle_heater_command(int index, const char *payload, int payload_len)
 {
     ESP_LOGI(TAG, "Heater %d command: %.*s", index + 1, payload_len, payload);
 
@@ -334,7 +334,7 @@ static void handle_heater_command(const char *payload, int payload_len, int inde
 // Favourite Control
 // ======================================================
 
-static void handle_favourite_command(const char *payload, int payload_len)
+static void handle_favourite_command(int index, const char *payload, int payload_len)
 {
     ESP_LOGI(TAG, "Favourite command: %.*s", payload_len, payload);
 
@@ -407,7 +407,7 @@ static void handle_favourite_command(const char *payload, int payload_len)
 // Mode Control
 // ======================================================
 
-static void handle_mode_command(const char *payload, int payload_len)
+static void handle_mode_command(int index, const char *payload, int payload_len)
 {
     ESP_LOGI(TAG, "Mode command: %.*s", payload_len, payload);
 
@@ -578,6 +578,16 @@ static void handle_heater_setpoint_command(int index, bool is_pool,
     register_requester_read_back(reg, slot);
 }
 
+static void handle_heater_pool_setpoint_command(int index, const char *payload, int payload_len)
+{
+    handle_heater_setpoint_command(index, true, payload, payload_len);
+}
+
+static void handle_heater_spa_setpoint_command(int index, const char *payload, int payload_len)
+{
+    handle_heater_setpoint_command(index, false, payload, payload_len);
+}
+
 // ======================================================
 // Chlorinator Setpoints
 // ======================================================
@@ -644,6 +654,16 @@ static void handle_chlor_setpoint_command(uint8_t slot, const char *payload, int
     send_uart_command(cmd, sizeof(cmd));
 }
 
+static void handle_ph_setpoint_command(int index, const char *payload, int payload_len)
+{
+    handle_chlor_setpoint_command(CHLOR_SLOT_PH, payload, payload_len);
+}
+
+static void handle_orp_setpoint_command(int index, const char *payload, int payload_len)
+{
+    handle_chlor_setpoint_command(CHLOR_SLOT_ORP, payload, payload_len);
+}
+
 // ======================================================
 // Valve Control
 // ======================================================
@@ -680,139 +700,146 @@ static void handle_valve_command(int valve_num, const char *payload, int payload
     send_uart_command(cmd, sizeof(cmd));
 }
 
+
 // ======================================================
-// Main Command Handler
+// Device Management
 // ======================================================
+
+static void handle_update_install_command(int index, const char *payload, int payload_len)
+{
+    ESP_LOGI(TAG, "Firmware install requested via MQTT");
+    firmware_update_start_install(NULL);  // HA update entity installs latest
+}
+
+static void handle_update_check_command(int index, const char *payload, int payload_len)
+{
+    ESP_LOGI(TAG, "Firmware update check requested via MQTT");
+    firmware_update_request_check();  // wakes the check task; runs async
+}
+
+static void handle_reboot_command(int index, const char *payload, int payload_len)
+{
+    ESP_LOGI(TAG, "Reboot requested via MQTT");
+    vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));  // let the log flush
+    esp_restart();
+}
+
+static void handle_ha_reset_command(int index, const char *payload, int payload_len)
+{
+    ESP_LOGW(TAG, "Home Assistant entity reset requested via MQTT");
+    mqtt_discovery_reset_start();
+}
+
+// ======================================================
+// Command Table
+// ======================================================
+
+typedef void (*command_handler_t)(int index, const char *payload, int payload_len);
+
+// One command topic, under "pool/<device id>/". A pattern holds at most one
+// %d, which takes each value from first to last: one subscription per value,
+// and the handler gets the matched value as its index. A pattern without a %d
+// has the range 0-0, and its handler gets index 0.
+typedef struct {
+    const char *pattern;
+    int first;
+    int last;
+    command_handler_t handler;
+} command_t;
+
+static const command_t COMMANDS[] = {
+    {"channel/%d/set",              1, MAX_CHANNELS,    handle_channel_command},
+    {"channel/%d/power/set",        1, MAX_CHANNELS,    handle_channel_power_command},
+    {"channel/%d/mode/set",         1, MAX_CHANNELS,    handle_channel_mode_command},
+    {"light/%d/set",                1, MAX_LIGHT_ZONES, handle_light_command},
+    {"light/%d/color/set",          1, MAX_LIGHT_ZONES, handle_light_color_command},
+    {"light/%d/resync",             1, MAX_LIGHT_ZONES, handle_light_resync_command},
+    {"heater/%d/set",               0, MAX_HEATERS - 1, handle_heater_command},
+    {"heater/%d/pool_setpoint/set", 0, MAX_HEATERS - 1, handle_heater_pool_setpoint_command},
+    {"heater/%d/spa_setpoint/set",  0, MAX_HEATERS - 1, handle_heater_spa_setpoint_command},
+    {"valve/%d/set",                1, MAX_VALVE_SLOTS, handle_valve_command},
+    {"chlorinator/ph_setpoint/set", 0, 0,               handle_ph_setpoint_command},
+    {"chlorinator/orp_setpoint/set",0, 0,               handle_orp_setpoint_command},
+    {"system/power/set",            0, 0,               handle_system_power_command},
+    {"mode/set",                    0, 0,               handle_mode_command},
+    {"favourite/set",               0, 0,               handle_favourite_command},
+    {"update/install",              0, 0,               handle_update_install_command},
+    {"update/check",                0, 0,               handle_update_check_command},
+    {"reboot",                      0, 0,               handle_reboot_command},
+    {"ha_reset",                    0, 0,               handle_ha_reset_command},
+};
+#define COMMAND_COUNT (sizeof(COMMANDS) / sizeof(COMMANDS[0]))
+
+// Digits accepted for a %d: enough for any index, few enough not to overflow
+#define COMMAND_INDEX_MAX_DIGITS 4
+
+// Match `suffix` (`len` bytes) against a pattern. A %d matches 1 to
+// COMMAND_INDEX_MAX_DIGITS decimal digits, stored in *index (0 if the pattern
+// has none).
+static bool command_matches(const char *pattern, const char *suffix, int len, int *index)
+{
+    int pos = 0;
+    *index = 0;
+    for (const char *p = pattern; *p; p++) {
+        if (p[0] == '%' && p[1] == 'd') {
+            int digits = 0;
+            while (pos < len && suffix[pos] >= '0' && suffix[pos] <= '9') {
+                if (++digits > COMMAND_INDEX_MAX_DIGITS) {
+                    return false;
+                }
+                *index = *index * 10 + (suffix[pos++] - '0');
+            }
+            if (digits == 0) {
+                return false;
+            }
+            p++;  // past the 'd'
+        } else if (pos >= len || suffix[pos++] != *p) {
+            return false;
+        }
+    }
+    return pos == len;
+}
+
+// ======================================================
+// Subscription and Dispatch
+// ======================================================
+
+void mqtt_commands_subscribe(void)
+{
+    char topic[MQTT_TOPIC_MAX];
+    for (size_t i = 0; i < COMMAND_COUNT; i++) {
+        const command_t *cmd = &COMMANDS[i];
+        for (int n = cmd->first; n <= cmd->last; n++) {
+            // A pattern without a %d ignores n (its range is just 0)
+            mqtt_topic(topic, sizeof(topic), cmd->pattern, n);
+            mqtt_subscribe(topic, 0);
+        }
+    }
+    ESP_LOGI(TAG, "Subscribed to command topics");
+}
 
 void mqtt_handle_command(const char *topic, int topic_len, const char *data, int data_len)
 {
-    // esp-mqtt topics aren't NUL-terminated. Parse a terminated copy, so
-    // strtol, the prefix compares and the %s logs below stay inside the topic.
-    // Sized like the subscribed topics (mqtt_poolclient.c).
-    char topic_buf[128];
-    if (topic_len <= 0 || topic_len >= (int)sizeof(topic_buf)) {
-        ESP_LOGW(TAG, "Ignoring command topic of length %d", topic_len);
-        return;
-    }
-    memcpy(topic_buf, topic, topic_len);
-    topic_buf[topic_len] = '\0';
-    topic = topic_buf;
-
-    // Get device ID for topic matching
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    // Build expected topic prefix
-    char topic_prefix[64];
-    snprintf(topic_prefix, sizeof(topic_prefix), "pool/%s/", device_id);
-    int prefix_len = strlen(topic_prefix);
-
-    // Check if topic matches our device
-    if (topic_len < prefix_len || strncmp(topic, topic_prefix, prefix_len) != 0) {
-        ESP_LOGW(TAG, "Topic does not match device ID");
+    int len;
+    const char *suffix = mqtt_topic_suffix(topic, topic_len, &len);
+    if (!suffix) {
+        ESP_LOGW(TAG, "Topic does not match device ID: %.*s", topic_len, topic);
         return;
     }
 
-    // Extract command part (after device prefix)
-    const char *cmd_topic = topic + prefix_len;
-    int cmd_topic_len = topic_len - prefix_len;
-
-    // Parse command type
-    if (strncmp(cmd_topic, "channel/", 8) == 0 && cmd_topic_len > 12) {
-        // Extract channel number (formats: "channel/N/set", "channel/N/power/set",
-        // "channel/N/mode/set")
-        char *endptr;
-        int channel = (int)strtol(cmd_topic + 8, &endptr, 10);
-        if (endptr == cmd_topic + 8 || *endptr != '/') {
-            ESP_LOGE(TAG, "Invalid channel topic format: %s", cmd_topic);
+    for (size_t i = 0; i < COMMAND_COUNT; i++) {
+        const command_t *cmd = &COMMANDS[i];
+        int index;
+        if (!command_matches(cmd->pattern, suffix, len, &index)) {
+            continue;
+        }
+        if (index < cmd->first || index > cmd->last) {
+            ESP_LOGE(TAG, "Ignoring %.*s: %d is outside %d-%d",
+                     len, suffix, index, cmd->first, cmd->last);
             return;
         }
-        if (channel < 1 || channel > MAX_CHANNELS) {
-            ESP_LOGE(TAG, "Invalid channel number: %d", channel);
-            return;
-        }
-        int suffix_len = cmd_topic_len - (int)(endptr - cmd_topic);
-        if (suffix_len == 4 && strncmp(endptr, "/set", 4) == 0) {
-            handle_channel_command(channel, data, data_len);
-        } else if (suffix_len == 10 && strncmp(endptr, "/power/set", 10) == 0) {
-            handle_channel_power_command(channel, data, data_len);
-        } else if (suffix_len == 9 && strncmp(endptr, "/mode/set", 9) == 0) {
-            handle_channel_mode_command(channel, data, data_len);
-        } else {
-            ESP_LOGE(TAG, "Invalid channel topic format: %s", cmd_topic);
-        }
+        cmd->handler(index, data, data_len);
+        return;
     }
-    else if (strncmp(cmd_topic, "light/", 6) == 0 && cmd_topic_len > 10) {
-        // Extract zone number (formats: "light/N/set", "light/N/color/set",
-        // "light/N/resync")
-        char *endptr;
-        int zone = (int)strtol(cmd_topic + 6, &endptr, 10);
-        if (endptr == cmd_topic + 6 || *endptr != '/') {
-            ESP_LOGE(TAG, "Invalid light topic format: %s", cmd_topic);
-            return;
-        }
-        if (zone < 1 || zone > MAX_LIGHT_ZONES) {
-            ESP_LOGE(TAG, "Invalid light zone: %d", zone);
-            return;
-        }
-        int suffix_len = cmd_topic_len - (int)(endptr - cmd_topic);
-        if (suffix_len == 4 && strncmp(endptr, "/set", 4) == 0) {
-            handle_light_command(zone, data, data_len);
-        } else if (suffix_len == 10 && strncmp(endptr, "/color/set", 10) == 0) {
-            handle_light_color_command(zone, data, data_len);
-        } else if (suffix_len == 7 && strncmp(endptr, "/resync", 7) == 0) {
-            handle_light_resync_command(zone);
-        } else {
-            ESP_LOGE(TAG, "Invalid light topic format: %s", cmd_topic);
-        }
-    }
-    else if (strncmp(cmd_topic, "valve/", 6) == 0 && cmd_topic_len > 8) {
-        // Extract valve number (format: "valve/N/set")
-        char *endptr;
-        int valve = (int)strtol(cmd_topic + 6, &endptr, 10);
-        if (endptr == cmd_topic + 6 || *endptr != '/') {
-            ESP_LOGE(TAG, "Invalid valve topic format: %s", cmd_topic);
-            return;
-        }
-        if (valve >= 1 && valve <= MAX_VALVE_SLOTS) {
-            handle_valve_command(valve, data, data_len);
-        } else {
-            ESP_LOGE(TAG, "Invalid valve number: %d", valve);
-        }
-    }
-    else if (strncmp(cmd_topic, "heater/", 7) == 0) {
-        // Suffixes: "/set" (on/off), "/pool_setpoint/set", "/spa_setpoint/set"
-        char *endptr;
-        int idx = (int)strtol(cmd_topic + 7, &endptr, 10);
-        int suffix_len = cmd_topic_len - (int)(endptr - cmd_topic);
-        if (endptr == cmd_topic + 7 || idx < 0 || idx >= MAX_HEATERS) {
-            ESP_LOGE(TAG, "Invalid heater topic: %s", cmd_topic);
-        } else if (suffix_len == 4 && strncmp(endptr, "/set", 4) == 0) {
-            handle_heater_command(data, data_len, idx);
-        } else if (suffix_len == 18 && strncmp(endptr, "/pool_setpoint/set", 18) == 0) {
-            handle_heater_setpoint_command(idx, true, data, data_len);
-        } else if (suffix_len == 17 && strncmp(endptr, "/spa_setpoint/set", 17) == 0) {
-            handle_heater_setpoint_command(idx, false, data, data_len);
-        } else {
-            ESP_LOGE(TAG, "Invalid heater topic: %s", cmd_topic);
-        }
-    }
-    else if (strcmp(cmd_topic, "chlorinator/ph_setpoint/set") == 0) {
-        handle_chlor_setpoint_command(CHLOR_SLOT_PH, data, data_len);
-    }
-    else if (strcmp(cmd_topic, "chlorinator/orp_setpoint/set") == 0) {
-        handle_chlor_setpoint_command(CHLOR_SLOT_ORP, data, data_len);
-    }
-    else if (strncmp(cmd_topic, "system/power/set", 16) == 0) {
-        handle_system_power_command(data, data_len);
-    }
-    else if (strncmp(cmd_topic, "mode/set", 8) == 0) {
-        handle_mode_command(data, data_len);
-    }
-    else if (strncmp(cmd_topic, "favourite/set", 13) == 0) {
-        handle_favourite_command(data, data_len);
-    }
-    else {
-        ESP_LOGW(TAG, "Unknown command topic: %.*s", cmd_topic_len, cmd_topic);
-    }
+    ESP_LOGW(TAG, "Unknown command topic: %.*s", len, suffix);
 }

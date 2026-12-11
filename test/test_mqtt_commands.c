@@ -148,6 +148,48 @@ BaseType_t xSemaphoreTake(SemaphoreHandle_t s, TickType_t t)
 
 void xSemaphoreGive(SemaphoreHandle_t s) { (void)s; }
 
+void vTaskDelay(TickType_t ticks) { (void)ticks; }
+
+// ======================================================
+// Device management spies
+//
+// The update, reboot and entity-reset commands call into firmware_update,
+// esp_restart and mqtt_discovery, none of which the host build links. Count
+// the calls instead.
+// ======================================================
+
+static int s_install_calls  = 0;
+static int s_check_calls    = 0;
+static int s_restart_calls  = 0;
+static int s_ha_reset_calls = 0;
+
+esp_err_t firmware_update_start_install(const char *tag)
+{
+    s_install_calls += (tag == NULL);  // HA's update entity installs the latest
+    return ESP_OK;
+}
+void firmware_update_request_check(void) { s_check_calls++; }
+void esp_restart(void) { s_restart_calls++; }
+bool mqtt_discovery_reset_start(void) { s_ha_reset_calls++; return true; }
+
+// ======================================================
+// Subscription spy
+// ======================================================
+
+#define MAX_SUBSCRIPTIONS 128
+static char s_subscribed[MAX_SUBSCRIPTIONS][128];
+static int  s_subscribe_calls = 0;
+
+esp_err_t mqtt_subscribe(const char *topic, int qos)
+{
+    (void)qos;
+    if (s_subscribe_calls < MAX_SUBSCRIPTIONS) {
+        snprintf(s_subscribed[s_subscribe_calls], sizeof(s_subscribed[0]), "%s", topic);
+    }
+    s_subscribe_calls++;
+    return ESP_OK;
+}
+
 // ======================================================
 // mqtt_get_device_id stub — fixed ID used in all topics
 // ======================================================
@@ -1012,6 +1054,80 @@ void test_unknown_topic(void)
     TEST_ASSERT(s_uart_calls == 0, "unknown topic: no UART write");
 }
 
+void test_suffix_near_miss(void)
+{
+    send_cmd("mode/setx", "Spa");
+    TEST_ASSERT(s_uart_calls == 0, "mode/setx: not taken for mode/set");
+}
+
+void test_index_must_be_digits(void)
+{
+    send_cmd("channel/+1/set", "TOGGLE");
+    TEST_ASSERT(s_uart_calls == 0, "channel/+1/set: index with a sign rejected");
+    send_cmd("channel//set", "TOGGLE");
+    TEST_ASSERT(s_uart_calls == 0, "channel//set: missing index rejected");
+    send_cmd("channel/00001/set", "TOGGLE");
+    TEST_ASSERT(s_uart_calls == 0, "channel/00001/set: over-long index rejected");
+}
+
+// ======================================================
+// Device management tests
+// ======================================================
+
+void test_device_management(void)
+{
+    send_cmd("update/install", "");
+    TEST_ASSERT(s_install_calls == 1, "update/install: installs the latest release");
+    send_cmd("update/check", "");
+    TEST_ASSERT(s_check_calls == 1, "update/check: requests a check");
+    send_cmd("reboot", "");
+    TEST_ASSERT(s_restart_calls == 1, "reboot: restarts");
+    send_cmd("ha_reset", "");
+    TEST_ASSERT(s_ha_reset_calls == 1, "ha_reset: starts the entity reset");
+    TEST_ASSERT(s_uart_calls == 0, "device management: no UART write");
+}
+
+// ======================================================
+// Subscription tests
+// ======================================================
+
+static bool subscribed(const char *suffix)
+{
+    char topic[128];
+    snprintf(topic, sizeof(topic), "pool/" TEST_DEVICE_ID "/%s", suffix);
+    for (int i = 0; i < s_subscribe_calls && i < MAX_SUBSCRIPTIONS; i++) {
+        if (strcmp(s_subscribed[i], topic) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void test_subscriptions(void)
+{
+    s_subscribe_calls = 0;
+    mqtt_commands_subscribe();
+
+    int expected = 3 * MAX_CHANNELS + 3 * MAX_LIGHT_ZONES + 3 * MAX_HEATERS +
+                   MAX_VALVE_SLOTS + 2 /* chlorinator */ + 3 /* system power, mode, favourite */ +
+                   4 /* update install/check, reboot, ha_reset */;
+    char msg[96];
+    snprintf(msg, sizeof(msg), "one subscription per command topic (%d, got %d)",
+             expected, s_subscribe_calls);
+    TEST_ASSERT(s_subscribe_calls == expected, msg);
+
+    TEST_ASSERT(subscribed("channel/1/set"), "subscribes channel/1/set");
+    TEST_ASSERT(subscribed("channel/8/mode/set"), "subscribes channel/8/mode/set");
+    TEST_ASSERT(!subscribed("channel/0/set"), "no channel/0/set (channels count from 1)");
+    TEST_ASSERT(subscribed("heater/0/spa_setpoint/set"), "subscribes heater/0/spa_setpoint/set");
+    TEST_ASSERT(subscribed("heater/1/set"), "subscribes heater/1/set");
+    TEST_ASSERT(subscribed("light/1/resync"), "subscribes light/1/resync");
+    TEST_ASSERT(subscribed("valve/1/set"), "subscribes valve/1/set");
+    TEST_ASSERT(subscribed("chlorinator/orp_setpoint/set"), "subscribes chlorinator/orp_setpoint/set");
+    TEST_ASSERT(subscribed("favourite/set"), "subscribes favourite/set");
+    TEST_ASSERT(subscribed("reboot"), "subscribes reboot");
+}
+
 // ======================================================
 // Main
 // ======================================================
@@ -1106,6 +1222,14 @@ int main(void)
     printf("\n--- Routing Tests ---\n");
     test_wrong_device_id();
     test_unknown_topic();
+    test_suffix_near_miss();
+    test_index_must_be_digits();
+
+    printf("\n--- Device Management Tests ---\n");
+    test_device_management();
+
+    printf("\n--- Subscription Tests ---\n");
+    test_subscriptions();
 
     printf("\n======================================\n");
     printf("  Test Summary\n");
