@@ -1,5 +1,6 @@
 // Pool Controller web UI: helpers shared by several pages. Loaded without
-// defer in <head>, so the inline page scripts can call these as they parse.
+// defer in <head>, so each page's own script (static/<page>.js, linked at the
+// end of the page) can call these as it runs.
 
 // Show `msg` in the alert box `el`; variant is 'success', 'warning', 'danger'
 // or omitted for a neutral box.

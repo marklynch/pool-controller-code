@@ -38,6 +38,14 @@ idf_component_register(
         "static/oat.min.css"
         "static/app.css"
         "static/app.js"
+        "static/dashboard.js"
+        "static/device.js"
+        "static/wifi.js"
+        "static/status.js"
+        "static/mqtt.js"
+        "static/firmware.js"
+        "static/unknown_msgs.js"
+        "static/log.js"
     EMBED_FILES
         "static/favicon.png"
     REQUIRES
