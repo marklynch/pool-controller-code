@@ -1,6 +1,7 @@
 #include "mqtt_discovery.h"
 #include "config.h"
 #include "mqtt_poolclient.h"
+#include "mqtt_topic.h"
 #include "message_decoder.h"
 #include "pool_state.h"
 #include "device_serial.h"
@@ -32,7 +33,7 @@ static const char *TAG = "MQTT_DISCOVERY";
 // Add an entity's identity fields.
 //
 // `unique_id` is the registry key. The entity_id is built separately from
-// `slug_fmt` so that it stays consistent across entity types even where the
+// `slug` so that it stays consistent across entity types even where the
 // unique_id's historic spelling differs (e.g. `ch5` vs `channel_5`).
 //
 // Home Assistant needs to be told the entity_id explicitly: left to itself it
@@ -43,16 +44,9 @@ static const char *TAG = "MQTT_DISCOVERY";
 // publish both, naming the same entity_id either way. Unknown keys are dropped
 // by the discovery schema (`extra=vol.REMOVE_EXTRA`), so neither upsets the
 // version that doesn't use it.
-__attribute__((format(printf, 5, 6)))
 static void add_entity_ids(cJSON *root, const char *component, const char *mac_suffix,
-                           const char *unique_id, const char *slug_fmt, ...)
+                           const char *unique_id, const char *slug)
 {
-    char slug[64];
-    va_list args;
-    va_start(args, slug_fmt);
-    vsnprintf(slug, sizeof(slug), slug_fmt, args);
-    va_end(args);
-
     // HA slugifies the entity_id anyway; lowercasing here keeps what we publish
     // identical to what it registers.
     char mac_lower[DEVICE_MAC_SUFFIX_LEN];
@@ -144,6 +138,75 @@ static void remove_discovery(const char *component, const char *object_id)
 
     mqtt_publish(topic, "", 1, true);
     ESP_LOGI(TAG, "Removed discovery: %s/%s", component, object_id);
+}
+
+// ======================================================
+// Entity Builders
+// ======================================================
+//
+// Every entity's config is built the same way: entity_begin() with its display
+// name, then the entity's own fields, then entity_finish(), which adds the
+// fields every entity shares and publishes it. Its unique_id comes from
+// entity_uid().
+
+// Format an entity's unique_id: DISCOVERY_ID_PREFIX, the MAC suffix, then the
+// entity's role formatted from `fmt`, e.g. "pool_controller_A1B2C3_valve2"
+__attribute__((format(printf, 3, 4)))
+static void entity_uid(char *buf, size_t size, const char *fmt, ...)
+{
+    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
+    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
+
+    int n = snprintf(buf, size, DISCOVERY_ID_PREFIX "_%s_", mac_suffix);
+    if (n < 0 || (size_t)n >= size) {
+        return;
+    }
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(buf + n, size - n, fmt, args);
+    va_end(args);
+}
+
+// Start an entity's config with its display name
+static cJSON *entity_begin(const char *name)
+{
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "name", name);
+    return root;
+}
+
+// Finish an entity's config and publish it as `component` `uid`: add its
+// identity fields (entity_id slug formatted from `slug_fmt`, see
+// add_entity_ids), the availability topic and the device block. Frees root.
+__attribute__((format(printf, 4, 5)))
+static void entity_finish(cJSON *root, const char *component, const char *uid,
+                          const char *slug_fmt, ...)
+{
+    char slug[64];
+    va_list args;
+    va_start(args, slug_fmt);
+    vsnprintf(slug, sizeof(slug), slug_fmt, args);
+    va_end(args);
+
+    char device_id[32];
+    mqtt_get_device_id(device_id, sizeof(device_id));
+    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
+    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
+    char avail_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(avail_topic, sizeof(avail_topic), "availability");
+
+    add_entity_ids(root, component, mac_suffix, uid, slug);
+    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
+    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
+
+    char *json_str = cJSON_PrintUnformatted(root);
+    if (json_str) {
+        publish_discovery(component, uid, json_str);
+        cJSON_free(json_str);
+    } else {
+        ESP_LOGE(TAG, "Failed to print discovery JSON for %s", uid);
+    }
+    cJSON_Delete(root);
 }
 
 // ======================================================
@@ -305,22 +368,18 @@ bool mqtt_discovery_reset_start(void)
 // ======================================================
 
 static void publish_temperature_sensor_discovery(
-    const char *device_id, const char *mac_suffix,
     uint8_t addr_hi, uint8_t addr_lo,
     uint8_t sensor_index, bool single_sensor_source)
 {
     char slug[24];
     get_device_slug(addr_hi, addr_lo, slug, sizeof(slug));
 
-    char avail_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
 
     char state_topic[160];
     if (single_sensor_source) {
-        snprintf(state_topic, sizeof(state_topic), "pool/%s/temperature/%s/state", device_id, slug);
+        mqtt_topic(state_topic, sizeof(state_topic), "temperature/%s/state", slug);
     } else {
-        snprintf(state_topic, sizeof(state_topic), "pool/%s/temperature/%s/%u/state",
-                 device_id, slug, sensor_index);
+        mqtt_topic(state_topic, sizeof(state_topic), "temperature/%s/%u/state", slug, sensor_index);
     }
 
     char name_buf[16];
@@ -336,16 +395,14 @@ static void publish_temperature_sensor_discovery(
     char uid[96];
     char entity_slug[48];
     if (single_sensor_source) {
-        snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_temp_%s", mac_suffix, slug);
+        entity_uid(uid, sizeof(uid), "temp_%s", slug);
         snprintf(entity_slug, sizeof(entity_slug), "temp_%s", slug);
     } else {
-        snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_temp_%s_%u",
-                 mac_suffix, slug, sensor_index);
+        entity_uid(uid, sizeof(uid), "temp_%s_%u", slug, sensor_index);
         snprintf(entity_slug, sizeof(entity_slug), "temp_%s_%u", slug, sensor_index);
     }
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", display_name);
+    cJSON *root = entity_begin(display_name);
     cJSON_AddStringToObject(root, "device_class", "temperature");
     cJSON_AddStringToObject(root, "state_class", "measurement");
     cJSON_AddBoolToObject(root, "force_update", true);
@@ -353,35 +410,16 @@ static void publish_temperature_sensor_discovery(
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "unit_of_measurement", "°C");
     cJSON_AddStringToObject(root, "value_template", "{{ value_json.value }}");
-    add_entity_ids(root, "sensor", mac_suffix, uid, "%s", entity_slug);
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print temperature sensor discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    publish_discovery("sensor", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "sensor", uid, "%s", entity_slug);
 }
 
 void mqtt_publish_temperature_sensor_discovery_single(
     uint8_t addr_hi, uint8_t addr_lo,
     uint8_t sensor_index, bool single_sensor_source)
 {
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
     ESP_LOGI(TAG, "Publishing temperature sensor discovery for 0x%02X%02X sensor %u",
              addr_hi, addr_lo, sensor_index);
-    publish_temperature_sensor_discovery(device_id, mac_suffix,
-                                         addr_hi, addr_lo,
+    publish_temperature_sensor_discovery(addr_hi, addr_lo,
                                          sensor_index, single_sensor_source);
 }
 
@@ -390,21 +428,18 @@ void mqtt_publish_temperature_sensor_discovery_single(
 // ======================================================
 
 // Publish one Number entity for a heater's pool or spa setpoint.
-static void publish_heater_setpoint_number(const char *device_id, const char *mac_suffix,
-                                           int index, bool is_pool)
+static void publish_heater_setpoint_number(int index, bool is_pool)
 {
     const char *circuit = is_pool ? "pool" : "spa";
     const char *value_key = is_pool ? "pool_sp" : "spa_sp";
 
-    char avail_topic[128];
-    char state_topic[128];
+    char state_topic[MQTT_TOPIC_MAX];
     char command_topic[160];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/heater/%d/setpoints/state", device_id, index);
-    snprintf(command_topic, sizeof(command_topic), "pool/%s/heater/%d/%s_setpoint/set", device_id, index, circuit);
+    mqtt_topic(state_topic, sizeof(state_topic), "heater/%d/setpoints/state", index);
+    mqtt_topic(command_topic, sizeof(command_topic), "heater/%d/%s_setpoint/set", index, circuit);
 
     char uid[80];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_heater_%d_%s_setpoint", mac_suffix, index, circuit);
+    entity_uid(uid, sizeof(uid), "heater_%d_%s_setpoint", index, circuit);
 
     char display_name[40];
     snprintf(display_name, sizeof(display_name), "Heater %d %s Setpoint", index + 1, is_pool ? "Pool" : "Spa");
@@ -412,8 +447,7 @@ static void publish_heater_setpoint_number(const char *device_id, const char *ma
     char value_template[48];
     snprintf(value_template, sizeof(value_template), "{{ value_json.%s }}", value_key);
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", display_name);
+    cJSON *root = entity_begin(display_name);
     cJSON_AddStringToObject(root, "device_class", "temperature");
     cJSON_AddStringToObject(root, "icon", "mdi:thermometer");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
@@ -424,26 +458,13 @@ static void publish_heater_setpoint_number(const char *device_id, const char *ma
     cJSON_AddNumberToObject(root, "step", 1);
     cJSON_AddStringToObject(root, "mode", "box");
     cJSON_AddStringToObject(root, "value_template", value_template);
-    add_entity_ids(root, "number", mac_suffix, uid, "heater_%d_%s_setpoint", index + 1, circuit);
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print heater %d %s setpoint discovery JSON", index, circuit);
-        cJSON_Delete(root);
-        return;
-    }
-    ESP_LOGI(TAG, "Publishing heater %d %s setpoint discovery: %s", index, circuit, json_str);
-    publish_discovery("number", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "number", uid, "heater_%d_%s_setpoint", index + 1, circuit);
 }
 
-static void remove_heater_spa_setpoint(const char *mac_suffix, int index)
+static void remove_heater_spa_setpoint(int index)
 {
     char uid[80];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_heater_%d_spa_setpoint", mac_suffix, index);
+    entity_uid(uid, sizeof(uid), "heater_%d_spa_setpoint", index);
     remove_discovery("number", uid);
 }
 
@@ -451,17 +472,11 @@ void mqtt_publish_heater_setpoint_discovery_single(int index, bool include_spa)
 {
     if (index < 0 || index >= MAX_HEATERS) return;
 
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
-    publish_heater_setpoint_number(device_id, mac_suffix, index, true);   // Pool
+    publish_heater_setpoint_number(index, true);   // Pool
     if (include_spa) {
-        publish_heater_setpoint_number(device_id, mac_suffix, index, false);  // Spa
+        publish_heater_setpoint_number(index, false);  // Spa
     } else {
-        remove_heater_spa_setpoint(mac_suffix, index);
+        remove_heater_spa_setpoint(index);
     }
 }
 
@@ -469,75 +484,51 @@ void mqtt_publish_heater_setpoint_discovery_single(int index, bool include_spa)
 // Heater Switch Discovery
 // ======================================================
 
-static void publish_heater_discovery(const char *device_id, const char *mac_suffix, int index)
+static void publish_heater_discovery(int index)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    char command_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/heater/%d/state", device_id, index);
-    snprintf(command_topic, sizeof(command_topic), "pool/%s/heater/%d/set", device_id, index);
+    char state_topic[MQTT_TOPIC_MAX];
+    char command_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "heater/%d/state", index);
+    mqtt_topic(command_topic, sizeof(command_topic), "heater/%d/set", index);
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_heater_%d", mac_suffix, index);
+    entity_uid(uid, sizeof(uid), "heater_%d", index);
 
     char display_name[32];
     snprintf(display_name, sizeof(display_name), "Heater %d", index + 1);
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", display_name);
+    cJSON *root = entity_begin(display_name);
     cJSON_AddStringToObject(root, "icon", "mdi:radiator");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "command_topic", command_topic);
     cJSON_AddStringToObject(root, "payload_on", "ON");
     cJSON_AddStringToObject(root, "payload_off", "OFF");
-    add_entity_ids(root, "switch", mac_suffix, uid, "heater_%d", index + 1);
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print heater discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    publish_discovery("switch", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "switch", uid, "heater_%d", index + 1);
 }
 
 void mqtt_publish_heater_discovery_single(int index)
 {
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
     ESP_LOGI(TAG, "Publishing discovery for heater %d", index);
-    publish_heater_discovery(device_id, mac_suffix, index);
+    publish_heater_discovery(index);
 }
 
 // ======================================================
 // Gas Heater Detail Discovery
 // ======================================================
 
-static void publish_gas_heater_detail_discovery(const char *device_id, const char *mac_suffix, int index)
+static void publish_gas_heater_detail_discovery(int index)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/heater/%d/gas_status/state", device_id, index);
+    char state_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "heater/%d/gas_status/state", index);
 
     char display_name[48];
     char uid[72];
 
     // Status sensor — the gas_heater_status_t string (off/heating/igniting/…)
     snprintf(display_name, sizeof(display_name), "Heater %d Status", index + 1);
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_heater_%d_gas_status", mac_suffix, index);
+    entity_uid(uid, sizeof(uid), "heater_%d_gas_status", index);
     {
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", display_name);
+        cJSON *root = entity_begin(display_name);
         cJSON_AddStringToObject(root, "device_class", "enum");
         cJSON_AddStringToObject(root, "icon", "mdi:thermometer-lines");
         cJSON_AddStringToObject(root, "state_topic", state_topic);
@@ -547,71 +538,35 @@ static void publish_gas_heater_detail_discovery(const char *device_id, const cha
             cJSON_AddItemToArray(status_opts, cJSON_CreateString(HEATER_STATUS_NAMES[i]));
         }
         cJSON_AddItemToObject(root, "options", status_opts);
-        add_entity_ids(root, "sensor", mac_suffix, uid, "heater_%d_status", index + 1);
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print discovery JSON for %s", display_name);
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("sensor", uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "sensor", uid, "heater_%d_status", index + 1);
     }
 
     // Water flow binary sensor
     snprintf(display_name, sizeof(display_name), "Heater %d Water Flow", index + 1);
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_heater_%d_water_flow", mac_suffix, index);
+    entity_uid(uid, sizeof(uid), "heater_%d_water_flow", index);
     {
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", display_name);
+        cJSON *root = entity_begin(display_name);
         cJSON_AddStringToObject(root, "device_class", "running");
         cJSON_AddStringToObject(root, "state_topic", state_topic);
         cJSON_AddStringToObject(root, "value_template", "{{ 'ON' if value_json.water_flow else 'OFF' }}");
-        add_entity_ids(root, "binary_sensor", mac_suffix, uid, "heater_%d_water_flow", index + 1);
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print discovery JSON for %s", display_name);
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("binary_sensor", uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "binary_sensor", uid, "heater_%d_water_flow", index + 1);
     }
 
     // Locked out binary sensor
     snprintf(display_name, sizeof(display_name), "Heater %d Locked Out", index + 1);
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_heater_%d_locked_out", mac_suffix, index);
+    entity_uid(uid, sizeof(uid), "heater_%d_locked_out", index);
     {
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", display_name);
+        cJSON *root = entity_begin(display_name);
         cJSON_AddStringToObject(root, "state_topic", state_topic);
         cJSON_AddStringToObject(root, "value_template", "{{ 'ON' if value_json.locked_out else 'OFF' }}");
-        add_entity_ids(root, "binary_sensor", mac_suffix, uid, "heater_%d_locked_out", index + 1);
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print discovery JSON for %s", display_name);
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("binary_sensor", uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "binary_sensor", uid, "heater_%d_locked_out", index + 1);
     }
 
     // Burner state sensor (off/igniting/alight)
     snprintf(display_name, sizeof(display_name), "Heater %d Burner", index + 1);
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_heater_%d_burner", mac_suffix, index);
+    entity_uid(uid, sizeof(uid), "heater_%d_burner", index);
     {
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", display_name);
+        cJSON *root = entity_begin(display_name);
         cJSON_AddStringToObject(root, "device_class", "enum");
         cJSON_AddStringToObject(root, "icon", "mdi:fire");
         cJSON_AddStringToObject(root, "state_topic", state_topic);
@@ -621,102 +576,49 @@ static void publish_gas_heater_detail_discovery(const char *device_id, const cha
             cJSON_AddItemToArray(burner_opts, cJSON_CreateString(BURNER_STATE_NAMES[i]));
         }
         cJSON_AddItemToObject(root, "options", burner_opts);
-        add_entity_ids(root, "sensor", mac_suffix, uid, "heater_%d_burner", index + 1);
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print discovery JSON for %s", display_name);
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("sensor", uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "sensor", uid, "heater_%d_burner", index + 1);
     }
 
     // General service required binary sensor
     snprintf(display_name, sizeof(display_name), "Heater %d General Service Required", index + 1);
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_heater_%d_general_service", mac_suffix, index);
+    entity_uid(uid, sizeof(uid), "heater_%d_general_service", index);
     {
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", display_name);
+        cJSON *root = entity_begin(display_name);
         cJSON_AddStringToObject(root, "device_class", "problem");
         cJSON_AddStringToObject(root, "icon", "mdi:wrench-alert");
         cJSON_AddStringToObject(root, "state_topic", state_topic);
         cJSON_AddStringToObject(root, "value_template", "{{ 'ON' if value_json.general_service_required else 'OFF' }}");
-        add_entity_ids(root, "binary_sensor", mac_suffix, uid, "heater_%d_general_service", index + 1);
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print discovery JSON for %s", display_name);
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("binary_sensor", uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "binary_sensor", uid, "heater_%d_general_service", index + 1);
     }
 
     // Ignition service required binary sensor
     snprintf(display_name, sizeof(display_name), "Heater %d Ignition Service Required", index + 1);
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_heater_%d_ignition_service", mac_suffix, index);
+    entity_uid(uid, sizeof(uid), "heater_%d_ignition_service", index);
     {
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", display_name);
+        cJSON *root = entity_begin(display_name);
         cJSON_AddStringToObject(root, "device_class", "problem");
         cJSON_AddStringToObject(root, "icon", "mdi:fire-alert");
         cJSON_AddStringToObject(root, "state_topic", state_topic);
         cJSON_AddStringToObject(root, "value_template", "{{ 'ON' if value_json.ignition_service_required else 'OFF' }}");
-        add_entity_ids(root, "binary_sensor", mac_suffix, uid, "heater_%d_ignition_service", index + 1);
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print discovery JSON for %s", display_name);
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("binary_sensor", uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "binary_sensor", uid, "heater_%d_ignition_service", index + 1);
     }
 
     // Cooling available binary sensor
     snprintf(display_name, sizeof(display_name), "Heater %d Cooling Available", index + 1);
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_heater_%d_cooling_available", mac_suffix, index);
+    entity_uid(uid, sizeof(uid), "heater_%d_cooling_available", index);
     {
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", display_name);
+        cJSON *root = entity_begin(display_name);
         cJSON_AddStringToObject(root, "icon", "mdi:snowflake");
         cJSON_AddStringToObject(root, "state_topic", state_topic);
         cJSON_AddStringToObject(root, "value_template", "{{ 'ON' if value_json.cooling_available else 'OFF' }}");
-        add_entity_ids(root, "binary_sensor", mac_suffix, uid, "heater_%d_cooling_available", index + 1);
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print discovery JSON for %s", display_name);
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("binary_sensor", uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "binary_sensor", uid, "heater_%d_cooling_available", index + 1);
     }
 }
 
 void mqtt_publish_gas_heater_discovery_single(int index)
 {
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
     ESP_LOGI(TAG, "Publishing gas heater detail discovery for heater %d", index);
-    publish_gas_heater_detail_discovery(device_id, mac_suffix, index);
+    publish_gas_heater_detail_discovery(index);
 }
 
 // Retract every entity a heater slot can have (switch, setpoint numbers and
@@ -724,9 +626,6 @@ void mqtt_publish_gas_heater_discovery_single(int index)
 void mqtt_remove_heater_discovery(int index)
 {
     if (index < 0 || index >= MAX_HEATERS) return;
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
 
     static const struct {
         const char *component;
@@ -747,8 +646,7 @@ void mqtt_remove_heater_discovery(int index)
     ESP_LOGI(TAG, "Removing discovery for unconfigured heater %d", index);
     for (size_t i = 0; i < sizeof(HEATER_ENTITIES) / sizeof(HEATER_ENTITIES[0]); i++) {
         char uid[80];
-        snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_heater_%d%s",
-                 mac_suffix, index, HEATER_ENTITIES[i].suffix);
+        entity_uid(uid, sizeof(uid), "heater_%d%s", index, HEATER_ENTITIES[i].suffix);
         remove_discovery(HEATER_ENTITIES[i].component, uid);
     }
 }
@@ -757,20 +655,17 @@ void mqtt_remove_heater_discovery(int index)
 // Mode Select Discovery
 // ======================================================
 
-static void publish_mode_discovery(const char *device_id, const char *mac_suffix)
+static void publish_mode_discovery(void)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    char command_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/mode/state", device_id);
-    snprintf(command_topic, sizeof(command_topic), "pool/%s/mode/set", device_id);
+    char state_topic[MQTT_TOPIC_MAX];
+    char command_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "mode/state");
+    mqtt_topic(command_topic, sizeof(command_topic), "mode/set");
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_mode", mac_suffix);
+    entity_uid(uid, sizeof(uid), "mode");
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "Mode");
+    cJSON *root = entity_begin("Mode");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "command_topic", command_topic);
 
@@ -779,28 +674,13 @@ static void publish_mode_discovery(const char *device_id, const char *mac_suffix
     cJSON_AddItemToArray(opts, cJSON_CreateString("Spa"));
     cJSON_AddItemToObject(root, "options", opts);
 
-    add_entity_ids(root, "select", mac_suffix, uid, "mode");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print mode discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    publish_discovery("select", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "select", uid, "mode");
 }
 
 void mqtt_remove_mode_discovery(void)
 {
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_mode", mac_suffix);
+    entity_uid(uid, sizeof(uid), "mode");
 
     ESP_LOGI(TAG, "Removing mode select discovery: separate pool and spa modes are off");
     remove_discovery("select", uid);
@@ -810,18 +690,15 @@ void mqtt_remove_mode_discovery(void)
 // Channel Switch Discovery (8 channels)
 // ======================================================
 
-static void publish_channel_discovery(const char *device_id, const char *mac_suffix,
-                                      int channel_num, const char *channel_name,
+static void publish_channel_discovery(int channel_num, const char *channel_name,
                                       bool include_state_entities, bool include_power_sensors,
                                       bool include_pump_mode_select, bool multi_speed_pump,
                                       const char *icon)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    char command_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/channel/%d/state", device_id, channel_num);
-    snprintf(command_topic, sizeof(command_topic), "pool/%s/channel/%d/set", device_id, channel_num);
+    char state_topic[MQTT_TOPIC_MAX];
+    char command_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "channel/%d/state", channel_num);
+    mqtt_topic(command_topic, sizeof(command_topic), "channel/%d/set", channel_num);
 
     // Display name only — unique IDs below are keyed on the stable channel
     // number alone, never on the name. The name can legitimately change
@@ -841,56 +718,30 @@ static void publish_channel_discovery(const char *device_id, const char *mac_suf
     char sensor_uid[64];
     char button_uid[64];
     char active_uid[64];
-    snprintf(sensor_uid, sizeof(sensor_uid), DISCOVERY_ID_PREFIX "_%s_ch%d", mac_suffix, channel_num);
-    snprintf(button_uid, sizeof(button_uid), DISCOVERY_ID_PREFIX "_%s_ch%d_toggle", mac_suffix, channel_num);
-    snprintf(active_uid, sizeof(active_uid), DISCOVERY_ID_PREFIX "_%s_ch%d_active", mac_suffix, channel_num);
+    entity_uid(sensor_uid, sizeof(sensor_uid), "ch%d", channel_num);
+    entity_uid(button_uid, sizeof(button_uid), "ch%d_toggle", channel_num);
+    entity_uid(active_uid, sizeof(active_uid), "ch%d_active", channel_num);
 
     if (include_state_entities) {
         // Sensor for state
         {
-            cJSON *root = cJSON_CreateObject();
-            cJSON_AddStringToObject(root, "name", display_name);
+            cJSON *root = entity_begin(display_name);
             cJSON_AddStringToObject(root, "state_topic", state_topic);
             cJSON_AddStringToObject(root, "value_template", "{{ value_json.state }}");
             // Expose the rest of the state JSON (active, power) as attributes,
             // so a card on this entity can show them next to the state
             cJSON_AddStringToObject(root, "json_attributes_topic", state_topic);
             if (icon) cJSON_AddStringToObject(root, "icon", icon);
-            add_entity_ids(root, "sensor", mac_suffix, sensor_uid, "channel_%d", channel_num);
-            cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-            cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-            char *json_str = cJSON_PrintUnformatted(root);
-            if (!json_str) {
-                ESP_LOGE(TAG, "Failed to print channel sensor discovery JSON");
-                cJSON_Delete(root);
-                return;
-            }
-            publish_discovery("sensor", sensor_uid, json_str);
-            cJSON_free(json_str);
-            cJSON_Delete(root);
+            entity_finish(root, "sensor", sensor_uid, "channel_%d", channel_num);
         }
 
         // Button for toggle
         {
-            cJSON *root = cJSON_CreateObject();
-            cJSON_AddStringToObject(root, "name", display_name);
+            cJSON *root = entity_begin(display_name);
             cJSON_AddStringToObject(root, "command_topic", command_topic);
             cJSON_AddStringToObject(root, "payload_press", "TOGGLE");
             if (icon) cJSON_AddStringToObject(root, "icon", icon);
-            add_entity_ids(root, "button", mac_suffix, button_uid, "channel_%d_toggle", channel_num);
-            cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-            cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-            char *json_str = cJSON_PrintUnformatted(root);
-            if (!json_str) {
-                ESP_LOGE(TAG, "Failed to print channel button discovery JSON");
-                cJSON_Delete(root);
-                return;
-            }
-            publish_discovery("button", button_uid, json_str);
-            cJSON_free(json_str);
-            cJSON_Delete(root);
+            entity_finish(root, "button", button_uid, "channel_%d_toggle", channel_num);
         }
 
         // Binary sensor for active state
@@ -898,44 +749,30 @@ static void publish_channel_discovery(const char *device_id, const char *mac_suf
             char active_name[80];
             snprintf(active_name, sizeof(active_name), "%s Active", display_name);
 
-            cJSON *root = cJSON_CreateObject();
-            cJSON_AddStringToObject(root, "name", active_name);
+            cJSON *root = entity_begin(active_name);
             cJSON_AddStringToObject(root, "state_topic", state_topic);
             cJSON_AddStringToObject(root, "value_template", "{{ 'ON' if value_json.active else 'OFF' }}");
             // Shows as Running / Not running, and highlights while running
             cJSON_AddStringToObject(root, "device_class", "running");
             if (icon) cJSON_AddStringToObject(root, "icon", icon);
-            add_entity_ids(root, "binary_sensor", mac_suffix, active_uid, "channel_%d_active", channel_num);
-            cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-            cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-            char *json_str = cJSON_PrintUnformatted(root);
-            if (!json_str) {
-                ESP_LOGE(TAG, "Failed to print channel active binary sensor discovery JSON");
-                cJSON_Delete(root);
-                return;
-            }
-            publish_discovery("binary_sensor", active_uid, json_str);
-            cJSON_free(json_str);
-            cJSON_Delete(root);
+            entity_finish(root, "binary_sensor", active_uid, "channel_%d_active", channel_num);
         }
     }
 
     // Number for the configured power estimate (Watts). 0 = unset, which
     // leaves the channel with nothing to report (see channel_power_get_effective).
     {
-        char power_command_topic[128];
-        snprintf(power_command_topic, sizeof(power_command_topic),
-                 "pool/%s/channel/%d/power/set", device_id, channel_num);
+        char power_command_topic[MQTT_TOPIC_MAX];
+        mqtt_topic(power_command_topic, sizeof(power_command_topic),
+                 "channel/%d/power/set", channel_num);
 
         char power_uid[80];
-        snprintf(power_uid, sizeof(power_uid), DISCOVERY_ID_PREFIX "_%s_ch%d_config_power", mac_suffix, channel_num);
+        entity_uid(power_uid, sizeof(power_uid), "ch%d_config_power", channel_num);
 
         char power_name[96];
         snprintf(power_name, sizeof(power_name), "Power: %s", display_name);
 
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", power_name);
+        cJSON *root = entity_begin(power_name);
         cJSON_AddStringToObject(root, "icon", "mdi:flash-outline");
         cJSON_AddStringToObject(root, "state_topic", state_topic);
         cJSON_AddStringToObject(root, "command_topic", power_command_topic);
@@ -946,19 +783,7 @@ static void publish_channel_discovery(const char *device_id, const char *mac_suf
         cJSON_AddNumberToObject(root, "step", 1);
         cJSON_AddStringToObject(root, "mode", "box");
         cJSON_AddStringToObject(root, "entity_category", "config");
-        add_entity_ids(root, "number", mac_suffix, power_uid, "channel_%d_configured_power", channel_num);
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print channel configured power discovery JSON");
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("number", power_uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "number", power_uid, "channel_%d_configured_power", channel_num);
     }
 
     // Pump mode select — a direct state set via CMD 0x0F, as opposed to the
@@ -975,19 +800,17 @@ static void publish_channel_discovery(const char *device_id, const char *mac_suf
     // Touchscreen's own 0x0B broadcast confirms it, so a command the
     // Touchscreen ignores visibly snaps back.
     char mode_uid[64];
-    snprintf(mode_uid, sizeof(mode_uid), DISCOVERY_ID_PREFIX "_%s_ch%d_mode",
-             mac_suffix, channel_num);
+    entity_uid(mode_uid, sizeof(mode_uid), "ch%d_mode", channel_num);
 
     if (include_pump_mode_select) {
-        char mode_command_topic[128];
-        snprintf(mode_command_topic, sizeof(mode_command_topic),
-                 "pool/%s/channel/%d/mode/set", device_id, channel_num);
+        char mode_command_topic[MQTT_TOPIC_MAX];
+        mqtt_topic(mode_command_topic, sizeof(mode_command_topic),
+                 "channel/%d/mode/set", channel_num);
 
         char mode_name[80];
         snprintf(mode_name, sizeof(mode_name), "%s Mode", display_name);
 
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", mode_name);
+        cJSON *root = entity_begin(mode_name);
         cJSON_AddStringToObject(root, "state_topic", state_topic);
         cJSON_AddStringToObject(root, "command_topic", mode_command_topic);
 
@@ -1013,19 +836,7 @@ static void publish_channel_discovery(const char *device_id, const char *mac_suf
         cJSON_AddStringToObject(root, "value_template", "{{ value_json.state }}");
         cJSON_AddStringToObject(root, "json_attributes_topic", state_topic);
         if (icon) cJSON_AddStringToObject(root, "icon", icon);
-        add_entity_ids(root, "select", mac_suffix, mode_uid, "channel_%d_mode", channel_num);
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print channel mode select discovery JSON");
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("select", mode_uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "select", mode_uid, "channel_%d_mode", channel_num);
     } else {
         // Retract it if this channel is no longer pump-driven, so a re-typed
         // channel doesn't leave an orphan select retained on the broker.
@@ -1041,9 +852,9 @@ static void publish_channel_discovery(const char *device_id, const char *mac_suf
     // these unconditionally.
     if (!include_power_sensors) {
         char uid[80];
-        snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_ch%d_power_sensor", mac_suffix, channel_num);
+        entity_uid(uid, sizeof(uid), "ch%d_power_sensor", channel_num);
         remove_discovery("sensor", uid);
-        snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_ch%d_energy", mac_suffix, channel_num);
+        entity_uid(uid, sizeof(uid), "ch%d_energy", channel_num);
         remove_discovery("sensor", uid);
         return;
     }
@@ -1051,31 +862,18 @@ static void publish_channel_discovery(const char *device_id, const char *mac_suf
     // Sensor for live power: the configured estimate, gated by active state.
     {
         char power_sensor_uid[80];
-        snprintf(power_sensor_uid, sizeof(power_sensor_uid), DISCOVERY_ID_PREFIX "_%s_ch%d_power_sensor", mac_suffix, channel_num);
+        entity_uid(power_sensor_uid, sizeof(power_sensor_uid), "ch%d_power_sensor", channel_num);
 
         char power_sensor_name[80];
         snprintf(power_sensor_name, sizeof(power_sensor_name), "%s Power", display_name);
 
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", power_sensor_name);
+        cJSON *root = entity_begin(power_sensor_name);
         cJSON_AddStringToObject(root, "device_class", "power");
         cJSON_AddStringToObject(root, "state_class", "measurement");
         cJSON_AddStringToObject(root, "unit_of_measurement", "W");
         cJSON_AddStringToObject(root, "state_topic", state_topic);
         cJSON_AddStringToObject(root, "value_template", "{{ value_json.power_watts }}");
-        add_entity_ids(root, "sensor", mac_suffix, power_sensor_uid, "channel_%d_power", channel_num);
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print channel power sensor discovery JSON");
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("sensor", power_sensor_uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "sensor", power_sensor_uid, "channel_%d_power", channel_num);
     }
 
     // Energy sensor: cumulative kWh, integrated on-device from the effective
@@ -1084,36 +882,23 @@ static void publish_channel_discovery(const char *device_id, const char *mac_suf
     // to treat a value drop as a meter reset rather than corrupt long-term
     // statistics, so this is safe without NVS persistence.
     {
-        char energy_state_topic[128];
-        snprintf(energy_state_topic, sizeof(energy_state_topic),
-                 "pool/%s/channel/%d/energy/state", device_id, channel_num);
+        char energy_state_topic[MQTT_TOPIC_MAX];
+        mqtt_topic(energy_state_topic, sizeof(energy_state_topic),
+                 "channel/%d/energy/state", channel_num);
 
         char energy_uid[80];
-        snprintf(energy_uid, sizeof(energy_uid), DISCOVERY_ID_PREFIX "_%s_ch%d_energy", mac_suffix, channel_num);
+        entity_uid(energy_uid, sizeof(energy_uid), "ch%d_energy", channel_num);
 
         char energy_name[96];
         snprintf(energy_name, sizeof(energy_name), "%s Energy", display_name);
 
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", energy_name);
+        cJSON *root = entity_begin(energy_name);
         cJSON_AddStringToObject(root, "device_class", "energy");
         cJSON_AddStringToObject(root, "state_class", "total_increasing");
         cJSON_AddStringToObject(root, "unit_of_measurement", "kWh");
         cJSON_AddStringToObject(root, "state_topic", energy_state_topic);
         cJSON_AddStringToObject(root, "value_template", "{{ value_json.energy_kwh }}");
-        add_entity_ids(root, "sensor", mac_suffix, energy_uid, "channel_%d_energy", channel_num);
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print channel energy sensor discovery JSON");
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("sensor", energy_uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "sensor", energy_uid, "channel_%d_energy", channel_num);
     }
 }
 
@@ -1126,26 +911,22 @@ static void publish_channel_discovery(const char *device_id, const char *mac_suf
 // power trio (configurable wattage, live power, cumulative energy) but has
 // no active state: a configured baseline is always drawing, so its power
 // sensor simply reports the configured figure.
-static void publish_system_power_discovery(const char *device_id, const char *mac_suffix,
-                                           bool include_power_sensors)
+static void publish_system_power_discovery(bool include_power_sensors)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/system/power/state", device_id);
+    char state_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "system/power/state");
 
     // Number for the configured baseline (Watts). Always published — it's how
     // the baseline gets set in the first place, so gating it would leave no
     // way to turn the sensors below on.
     {
-        char command_topic[128];
-        snprintf(command_topic, sizeof(command_topic), "pool/%s/system/power/set", device_id);
+        char command_topic[MQTT_TOPIC_MAX];
+        mqtt_topic(command_topic, sizeof(command_topic), "system/power/set");
 
         char uid[80];
-        snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_system_config_power", mac_suffix);
+        entity_uid(uid, sizeof(uid), "system_config_power");
 
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", "Power: System");
+        cJSON *root = entity_begin("Power: System");
         cJSON_AddStringToObject(root, "icon", "mdi:flash-outline");
         cJSON_AddStringToObject(root, "state_topic", state_topic);
         cJSON_AddStringToObject(root, "command_topic", command_topic);
@@ -1156,86 +937,48 @@ static void publish_system_power_discovery(const char *device_id, const char *ma
         cJSON_AddNumberToObject(root, "step", 1);
         cJSON_AddStringToObject(root, "mode", "box");
         cJSON_AddStringToObject(root, "entity_category", "config");
-        add_entity_ids(root, "number", mac_suffix, uid, "system_configured_power");
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print system configured power discovery JSON");
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("number", uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "number", uid, "system_configured_power");
     }
 
     // Power and energy sensors, only once a baseline is actually configured —
     // same reasoning as the per-channel pair (see publish_channel_discovery).
     if (!include_power_sensors) {
         char uid[80];
-        snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_system_power_sensor", mac_suffix);
+        entity_uid(uid, sizeof(uid), "system_power_sensor");
         remove_discovery("sensor", uid);
-        snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_system_energy", mac_suffix);
+        entity_uid(uid, sizeof(uid), "system_energy");
         remove_discovery("sensor", uid);
         return;
     }
 
     {
         char uid[80];
-        snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_system_power_sensor", mac_suffix);
+        entity_uid(uid, sizeof(uid), "system_power_sensor");
 
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", "System Power");
+        cJSON *root = entity_begin("System Power");
         cJSON_AddStringToObject(root, "device_class", "power");
         cJSON_AddStringToObject(root, "state_class", "measurement");
         cJSON_AddStringToObject(root, "unit_of_measurement", "W");
         cJSON_AddStringToObject(root, "state_topic", state_topic);
         cJSON_AddStringToObject(root, "value_template", "{{ value_json.power_watts }}");
-        add_entity_ids(root, "sensor", mac_suffix, uid, "system_power");
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print system power sensor discovery JSON");
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("sensor", uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "sensor", uid, "system_power");
     }
 
     {
-        char energy_state_topic[128];
-        snprintf(energy_state_topic, sizeof(energy_state_topic),
-                 "pool/%s/system/energy/state", device_id);
+        char energy_state_topic[MQTT_TOPIC_MAX];
+        mqtt_topic(energy_state_topic, sizeof(energy_state_topic),
+                 "system/energy/state");
 
         char uid[80];
-        snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_system_energy", mac_suffix);
+        entity_uid(uid, sizeof(uid), "system_energy");
 
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddStringToObject(root, "name", "System Energy");
+        cJSON *root = entity_begin("System Energy");
         cJSON_AddStringToObject(root, "device_class", "energy");
         cJSON_AddStringToObject(root, "state_class", "total_increasing");
         cJSON_AddStringToObject(root, "unit_of_measurement", "kWh");
         cJSON_AddStringToObject(root, "state_topic", energy_state_topic);
         cJSON_AddStringToObject(root, "value_template", "{{ value_json.energy_kwh }}");
-        add_entity_ids(root, "sensor", mac_suffix, uid, "system_energy");
-        cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-        char *json_str = cJSON_PrintUnformatted(root);
-        if (!json_str) {
-            ESP_LOGE(TAG, "Failed to print system energy sensor discovery JSON");
-            cJSON_Delete(root);
-            return;
-        }
-        publish_discovery("sensor", uid, json_str);
-        cJSON_free(json_str);
-        cJSON_Delete(root);
+        entity_finish(root, "sensor", uid, "system_energy");
     }
 }
 
@@ -1243,19 +986,16 @@ static void publish_system_power_discovery(const char *device_id, const char *ma
 // Light Discovery (4 zones)
 // ======================================================
 
-static void publish_light_discovery(const char *device_id, const char *mac_suffix,
-                                     int zone_num, const char *zone_name,
+static void publish_light_discovery(int zone_num, const char *zone_name,
                                      uint8_t multicolor_light_type)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    char command_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/light/%d/state", device_id, zone_num);
-    snprintf(command_topic, sizeof(command_topic), "pool/%s/light/%d/set", device_id, zone_num);
+    char state_topic[MQTT_TOPIC_MAX];
+    char command_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "light/%d/state", zone_num);
+    mqtt_topic(command_topic, sizeof(command_topic), "light/%d/set", zone_num);
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_light%d", mac_suffix, zone_num);
+    entity_uid(uid, sizeof(uid), "light%d", zone_num);
 
     char display_name[48];
     if (zone_name && zone_name[0] != '\0') {
@@ -1264,25 +1004,22 @@ static void publish_light_discovery(const char *device_id, const char *mac_suffi
         snprintf(display_name, sizeof(display_name), "Light Zone %d", zone_num);
     }
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", display_name);
+    cJSON *root = entity_begin(display_name);
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "command_topic", command_topic);
     cJSON_AddStringToObject(root, "payload_on", "ON");
     cJSON_AddStringToObject(root, "payload_off", "OFF");
     cJSON_AddStringToObject(root, "state_value_template",
                             "{% if value_json.state == 'On' %}ON{% else %}OFF{% endif %}");
-    add_entity_ids(root, "light", mac_suffix, uid, "light_%d", zone_num);
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
 
     // Color selection as an effect list for multicolor zones: the model's
     // subset of the shared color table (register 0xF0 selects the model)
     int color_count = 0;
     const uint8_t *color_codes = multicolor_light_color_codes(multicolor_light_type, &color_count);
     if (color_codes && color_count > 0) {
-        char effect_command_topic[128];
-        snprintf(effect_command_topic, sizeof(effect_command_topic),
-                 "pool/%s/light/%d/color/set", device_id, zone_num);
+        char effect_command_topic[MQTT_TOPIC_MAX];
+        mqtt_topic(effect_command_topic, sizeof(effect_command_topic),
+                 "light/%d/color/set", zone_num);
 
         cJSON *effect_list = cJSON_CreateArray();
         for (int i = 0; i < color_count; i++) {
@@ -1296,55 +1033,29 @@ static void publish_light_discovery(const char *device_id, const char *mac_suffi
         cJSON_AddStringToObject(root, "effect_value_template", "{{ value_json.color }}");
     }
 
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print light discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    publish_discovery("light", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "light", uid, "light_%d", zone_num);
 
     // Resync button for multicolor zones: pressing it fires the Light Resync
     // Command (CMD 0x3C) for this zone
     char resync_uid[64];
-    snprintf(resync_uid, sizeof(resync_uid), DISCOVERY_ID_PREFIX "_%s_light%d_resync", mac_suffix, zone_num);
+    entity_uid(resync_uid, sizeof(resync_uid), "light%d_resync", zone_num);
 
     if (color_codes && color_count > 0) {
-        char resync_command_topic[128];
-        snprintf(resync_command_topic, sizeof(resync_command_topic),
-                 "pool/%s/light/%d/resync", device_id, zone_num);
+        char resync_command_topic[MQTT_TOPIC_MAX];
+        mqtt_topic(resync_command_topic, sizeof(resync_command_topic),
+                 "light/%d/resync", zone_num);
 
         char resync_name[64];
         snprintf(resync_name, sizeof(resync_name), "%s Resync", display_name);
 
-        cJSON *btn = cJSON_CreateObject();
-        cJSON_AddStringToObject(btn, "name", resync_name);
+        cJSON *btn = entity_begin(resync_name);
         cJSON_AddStringToObject(btn, "command_topic", resync_command_topic);
         cJSON_AddStringToObject(btn, "icon", "mdi:sync");
-        add_entity_ids(btn, "button", mac_suffix, resync_uid, "light_%d_resync", zone_num);
-        cJSON_AddStringToObject(btn, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(btn, "device", build_device_cjson(device_id, mac_suffix));
-
-        char *btn_json = cJSON_PrintUnformatted(btn);
-        if (!btn_json) {
-            ESP_LOGE(TAG, "Failed to print light resync button discovery JSON");
-            cJSON_Delete(btn);
-            return;
-        }
-        publish_discovery("button", resync_uid, btn_json);
-        cJSON_free(btn_json);
-        cJSON_Delete(btn);
+        entity_finish(btn, "button", resync_uid, "light_%d_resync", zone_num);
     } else {
         // Clear any previously published resync button if the zone is no
-        // longer multicolor (an empty retained config removes the HA entity)
-        char config_topic[256];
-        snprintf(config_topic, sizeof(config_topic),
-                 "homeassistant/button/%s/%s/config", device_id, resync_uid);
-        mqtt_publish(config_topic, "", 1, true);
+        // longer multicolor
+        remove_discovery("button", resync_uid);
     }
 }
 
@@ -1352,75 +1063,43 @@ static void publish_light_discovery(const char *device_id, const char *mac_suffi
 // pH Sensor Discovery
 // ======================================================
 
-static void publish_ph_discovery(const char *device_id, const char *mac_suffix)
+static void publish_ph_discovery(void)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/chlorinator/state", device_id);
+    char state_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "chlorinator/state");
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_ph", mac_suffix);
+    entity_uid(uid, sizeof(uid), "ph");
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "pH");
+    cJSON *root = entity_begin("pH");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     // pH is dimensionless: HA's `ph` device class accepts no unit at all
     // (DEVICE_CLASS_UNITS maps it to {None}), so adding one costs the class.
     cJSON_AddStringToObject(root, "device_class", "ph");
     cJSON_AddStringToObject(root, "state_class", "measurement");
     cJSON_AddStringToObject(root, "value_template", "{{ value_json.ph }}");
-    add_entity_ids(root, "sensor", mac_suffix, uid, "ph");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print pH discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    ESP_LOGI(TAG, "Publishing pH discovery: %s", json_str);
-    publish_discovery("sensor", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "sensor", uid, "ph");
 }
 
 // ======================================================
 // ORP Sensor Discovery
 // ======================================================
 
-static void publish_orp_discovery(const char *device_id, const char *mac_suffix)
+static void publish_orp_discovery(void)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/chlorinator/state", device_id);
+    char state_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "chlorinator/state");
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_orp", mac_suffix);
+    entity_uid(uid, sizeof(uid), "orp");
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "ORP");
+    cJSON *root = entity_begin("ORP");
     cJSON_AddStringToObject(root, "device_class", "voltage");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "state_class", "measurement");
     cJSON_AddStringToObject(root, "value_template", "{{ value_json.orp }}");
     cJSON_AddStringToObject(root, "unit_of_measurement", "mV");
-    add_entity_ids(root, "sensor", mac_suffix, uid, "orp");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print ORP discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    ESP_LOGI(TAG, "Publishing ORP discovery: %s", json_str);
-    publish_discovery("sensor", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "sensor", uid, "orp");
 }
 
 // ======================================================
@@ -1430,23 +1109,20 @@ static void publish_orp_discovery(const char *device_id, const char *mac_suffix)
 // The state comes from the chlorinator's CMD 0x1D, not from the command, so
 // after a change the entity shows the new value once the next ~60 s cycle
 // confirms it.
-static void publish_ph_setpoint_discovery(const char *device_id, const char *mac_suffix)
+static void publish_ph_setpoint_discovery(void)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    char command_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/chlorinator/state", device_id);
-    snprintf(command_topic, sizeof(command_topic), "pool/%s/chlorinator/ph_setpoint/set", device_id);
+    char state_topic[MQTT_TOPIC_MAX];
+    char command_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "chlorinator/state");
+    mqtt_topic(command_topic, sizeof(command_topic), "chlorinator/ph_setpoint/set");
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_ph_setpoint", mac_suffix);
+    entity_uid(uid, sizeof(uid), "ph_setpoint");
 
     // Earlier firmware published the setpoint as a read-only sensor.
     remove_discovery("sensor", uid);
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "pH Setpoint");
+    cJSON *root = entity_begin("pH Setpoint");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "command_topic", command_topic);
     cJSON_AddStringToObject(root, "value_template", "{{ value_json.ph_setpoint }}");
@@ -1456,20 +1132,7 @@ static void publish_ph_setpoint_discovery(const char *device_id, const char *mac
     cJSON_AddNumberToObject(root, "max", CHLOR_PH_SETPOINT_MAX);
     cJSON_AddNumberToObject(root, "step", 1.0 / CHLOR_PH_SCALE);
     cJSON_AddStringToObject(root, "mode", "box");
-    add_entity_ids(root, "number", mac_suffix, uid, "ph_setpoint");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print pH setpoint discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    ESP_LOGI(TAG, "Publishing pH setpoint discovery: %s", json_str);
-    publish_discovery("number", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "number", uid, "ph_setpoint");
 }
 
 // ======================================================
@@ -1477,23 +1140,20 @@ static void publish_ph_setpoint_discovery(const char *device_id, const char *mac
 // ======================================================
 
 // Confirmed by the chlorinator's CMD 0x1D, as for the pH setpoint above.
-static void publish_orp_setpoint_discovery(const char *device_id, const char *mac_suffix)
+static void publish_orp_setpoint_discovery(void)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    char command_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/chlorinator/state", device_id);
-    snprintf(command_topic, sizeof(command_topic), "pool/%s/chlorinator/orp_setpoint/set", device_id);
+    char state_topic[MQTT_TOPIC_MAX];
+    char command_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "chlorinator/state");
+    mqtt_topic(command_topic, sizeof(command_topic), "chlorinator/orp_setpoint/set");
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_orp_setpoint", mac_suffix);
+    entity_uid(uid, sizeof(uid), "orp_setpoint");
 
     // Earlier firmware published the setpoint as a read-only sensor.
     remove_discovery("sensor", uid);
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "ORP Setpoint");
+    cJSON *root = entity_begin("ORP Setpoint");
     cJSON_AddStringToObject(root, "device_class", "voltage");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "command_topic", command_topic);
@@ -1503,20 +1163,7 @@ static void publish_orp_setpoint_discovery(const char *device_id, const char *ma
     cJSON_AddNumberToObject(root, "max", CHLOR_ORP_SETPOINT_MAX_MV);
     cJSON_AddNumberToObject(root, "step", CHLOR_ORP_SETPOINT_STEP_MV);
     cJSON_AddStringToObject(root, "mode", "box");
-    add_entity_ids(root, "number", mac_suffix, uid, "orp_setpoint");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print ORP setpoint discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    ESP_LOGI(TAG, "Publishing ORP setpoint discovery: %s", json_str);
-    publish_discovery("number", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "number", uid, "orp_setpoint");
 }
 
 // ======================================================
@@ -1550,27 +1197,18 @@ const char *mqtt_chlor_stat_key(chlor_stat_t stat)
 
 void mqtt_publish_chlor_stat_discovery_single(chlor_stat_t stat)
 {
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
     const char *key = CHLOR_STAT_SENSORS[stat].key;
 
-    char avail_topic[128];
-    char state_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/chlorinator/state", device_id);
+    char state_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "chlorinator/state");
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_%s", mac_suffix, key);
+    entity_uid(uid, sizeof(uid), "%s", key);
 
     char value_template[64];
     snprintf(value_template, sizeof(value_template), "{{ value_json.%s }}", key);
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", CHLOR_STAT_SENSORS[stat].name);
+    cJSON *root = entity_begin(CHLOR_STAT_SENSORS[stat].name);
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "value_template", value_template);
     if (CHLOR_STAT_SENSORS[stat].device_class) {
@@ -1585,94 +1223,48 @@ void mqtt_publish_chlor_stat_discovery_single(chlor_stat_t stat)
     if (CHLOR_STAT_SENSORS[stat].icon) {
         cJSON_AddStringToObject(root, "icon", CHLOR_STAT_SENSORS[stat].icon);
     }
-    add_entity_ids(root, "sensor", mac_suffix, uid, "%s", key);
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print %s discovery JSON", key);
-        cJSON_Delete(root);
-        return;
-    }
-    ESP_LOGI(TAG, "Publishing %s discovery: %s", key, json_str);
-    publish_discovery("sensor", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "sensor", uid, "%s", key);
 }
 
 // ======================================================
 // Chlorine Output Level Sensor Discovery
 // ======================================================
 
-static void publish_chlor_output_level_discovery(const char *device_id, const char *mac_suffix)
+static void publish_chlor_output_level_discovery(void)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/chlorinator/state", device_id);
+    char state_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "chlorinator/state");
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_chlor_output_level", mac_suffix);
+    entity_uid(uid, sizeof(uid), "chlor_output_level");
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "Chlorine Output Level");
+    cJSON *root = entity_begin("Chlorine Output Level");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "value_template", "{{ value_json.chlor_output_level }}");
     cJSON_AddStringToObject(root, "icon", "mdi:gauge");
-    add_entity_ids(root, "sensor", mac_suffix, uid, "chlor_output_level");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print salt chlor setpoint discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    ESP_LOGI(TAG, "Publishing salt chlor setpoint discovery: %s", json_str);
-    publish_discovery("sensor", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "sensor", uid, "chlor_output_level");
 }
 
 // ======================================================
 // Pump Sensor Discovery (speed, power, energy)
 // ======================================================
 
-static void publish_pump_discovery(const char *device_id, const char *mac_suffix,
-                                   bool include_power_sensors)
+static void publish_pump_discovery(bool include_power_sensors)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/pump/state", device_id);
+    char state_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "pump/state");
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_pump_speed", mac_suffix);
+    entity_uid(uid, sizeof(uid), "pump_speed");
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "Pump Speed");
+    cJSON *root = entity_begin("Pump Speed");
     cJSON_AddStringToObject(root, "state_class", "measurement");
     cJSON_AddBoolToObject(root, "force_update", true);
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "value_template", "{{ value_json.speed_rpm }}");
     cJSON_AddStringToObject(root, "unit_of_measurement", "RPM");
     cJSON_AddStringToObject(root, "icon", "mdi:pump");
-    add_entity_ids(root, "sensor", mac_suffix, uid, "pump_speed");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print pump speed discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    ESP_LOGI(TAG, "Publishing pump speed discovery: %s", json_str);
-    publish_discovery("sensor", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "sensor", uid, "pump_speed");
 
     // Power and energy sensors, only once the pump has actually broadcast a
     // wattage — it also sends speed-only telemetry (CMD 0x3B with a 2-byte
@@ -1682,8 +1274,8 @@ static void publish_pump_discovery(const char *device_id, const char *mac_suffix
     // if the source never appears.
     char power_uid[64];
     char energy_uid[64];
-    snprintf(power_uid, sizeof(power_uid), DISCOVERY_ID_PREFIX "_%s_pump_power", mac_suffix);
-    snprintf(energy_uid, sizeof(energy_uid), DISCOVERY_ID_PREFIX "_%s_pump_energy", mac_suffix);
+    entity_uid(power_uid, sizeof(power_uid), "pump_power");
+    entity_uid(energy_uid, sizeof(energy_uid), "pump_energy");
 
     if (!include_power_sensors) {
         remove_discovery("sensor", power_uid);
@@ -1696,27 +1288,14 @@ static void publish_pump_discovery(const char *device_id, const char *mac_suffix
     // whatever else is wired to that channel (a chlorinator, say) and never
     // includes these watts, so the two don't overlap.
     {
-        cJSON *power_root = cJSON_CreateObject();
-        cJSON_AddStringToObject(power_root, "name", "Pump Power");
+        cJSON *power_root = entity_begin("Pump Power");
         cJSON_AddStringToObject(power_root, "device_class", "power");
         cJSON_AddStringToObject(power_root, "state_class", "measurement");
         cJSON_AddStringToObject(power_root, "state_topic", state_topic);
         cJSON_AddStringToObject(power_root, "value_template", "{{ value_json.power_watts }}");
         cJSON_AddStringToObject(power_root, "unit_of_measurement", "W");
         cJSON_AddStringToObject(power_root, "icon", "mdi:flash");
-        add_entity_ids(power_root, "sensor", mac_suffix, power_uid, "pump_power");
-        cJSON_AddStringToObject(power_root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(power_root, "device", build_device_cjson(device_id, mac_suffix));
-
-        char *power_json_str = cJSON_PrintUnformatted(power_root);
-        if (!power_json_str) {
-            ESP_LOGE(TAG, "Failed to print pump power discovery JSON");
-            cJSON_Delete(power_root);
-            return;
-        }
-        publish_discovery("sensor", power_uid, power_json_str);
-        cJSON_free(power_json_str);
-        cJSON_Delete(power_root);
+        entity_finish(power_root, "sensor", power_uid, "pump_power");
     }
 
     // Cumulative kWh, integrated on-device from the pump's reported watts
@@ -1724,126 +1303,63 @@ static void publish_pump_discovery(const char *device_id, const char *mac_suffix
     // comes from real metering rather than an estimate. RAM-only, so
     // total_increasing lets HA treat the reboot reset as a meter reset.
     {
-        char energy_state_topic[128];
-        snprintf(energy_state_topic, sizeof(energy_state_topic), "pool/%s/pump/energy/state", device_id);
+        char energy_state_topic[MQTT_TOPIC_MAX];
+        mqtt_topic(energy_state_topic, sizeof(energy_state_topic), "pump/energy/state");
 
-        cJSON *energy_root = cJSON_CreateObject();
-        cJSON_AddStringToObject(energy_root, "name", "Pump Energy");
+        cJSON *energy_root = entity_begin("Pump Energy");
         cJSON_AddStringToObject(energy_root, "device_class", "energy");
         cJSON_AddStringToObject(energy_root, "state_class", "total_increasing");
         cJSON_AddStringToObject(energy_root, "unit_of_measurement", "kWh");
         cJSON_AddStringToObject(energy_root, "state_topic", energy_state_topic);
         cJSON_AddStringToObject(energy_root, "value_template", "{{ value_json.energy_kwh }}");
-        add_entity_ids(energy_root, "sensor", mac_suffix, energy_uid, "pump_energy");
-        cJSON_AddStringToObject(energy_root, "availability_topic", avail_topic);
-        cJSON_AddItemToObject(energy_root, "device", build_device_cjson(device_id, mac_suffix));
-
-        char *energy_json_str = cJSON_PrintUnformatted(energy_root);
-        if (!energy_json_str) {
-            ESP_LOGE(TAG, "Failed to print pump energy discovery JSON");
-            cJSON_Delete(energy_root);
-            return;
-        }
-        publish_discovery("sensor", energy_uid, energy_json_str);
-        cJSON_free(energy_json_str);
-        cJSON_Delete(energy_root);
+        entity_finish(energy_root, "sensor", energy_uid, "pump_energy");
     }
 }
 
-static void publish_service_mode_discovery(const char *device_id, const char *mac_suffix)
+static void publish_service_mode_discovery(void)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/service_mode/state", device_id);
+    char state_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "service_mode/state");
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_service_mode", mac_suffix);
+    entity_uid(uid, sizeof(uid), "service_mode");
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "Service Mode");
+    cJSON *root = entity_begin("Service Mode");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "icon", "mdi:wrench");
-    add_entity_ids(root, "binary_sensor", mac_suffix, uid, "service_mode");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print service mode discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    ESP_LOGI(TAG, "Publishing service mode discovery: %s", json_str);
-    publish_discovery("binary_sensor", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "binary_sensor", uid, "service_mode");
 }
 
-static void publish_backwash_discovery(const char *device_id, const char *mac_suffix)
+static void publish_backwash_discovery(void)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/backwash/state", device_id);
+    char state_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "backwash/state");
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_backwash", mac_suffix);
+    entity_uid(uid, sizeof(uid), "backwash");
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "Safety Backwash");
+    cJSON *root = entity_begin("Safety Backwash");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "icon", "mdi:water-sync");
-    add_entity_ids(root, "binary_sensor", mac_suffix, uid, "backwash");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print backwash discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    ESP_LOGI(TAG, "Publishing backwash discovery: %s", json_str);
-    publish_discovery("binary_sensor", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "binary_sensor", uid, "backwash");
 }
 
 // ======================================================
 // Individual Discovery Functions (called when items first configured)
 // ======================================================
 
-// Fetch device_id/mac_suffix and invoke a no-arg discovery publisher.
-static void publish_single(void (*publish_fn)(const char *device_id, const char *mac_suffix))
-{
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
-    publish_fn(device_id, mac_suffix);
-}
-
-void mqtt_publish_ph_discovery_single(void)                { publish_single(publish_ph_discovery); }
-void mqtt_publish_orp_discovery_single(void)               { publish_single(publish_orp_discovery); }
-void mqtt_publish_ph_setpoint_discovery_single(void)       { publish_single(publish_ph_setpoint_discovery); }
-void mqtt_publish_orp_setpoint_discovery_single(void)      { publish_single(publish_orp_setpoint_discovery); }
-void mqtt_publish_chlor_output_level_discovery_single(void) { publish_single(publish_chlor_output_level_discovery); }
-void mqtt_publish_service_mode_discovery_single(void)      { publish_single(publish_service_mode_discovery); }
-void mqtt_publish_backwash_discovery_single(void)          { publish_single(publish_backwash_discovery); }
-void mqtt_publish_mode_discovery_single(void)              { publish_single(publish_mode_discovery); }
+void mqtt_publish_ph_discovery_single(void)                { publish_ph_discovery(); }
+void mqtt_publish_orp_discovery_single(void)               { publish_orp_discovery(); }
+void mqtt_publish_ph_setpoint_discovery_single(void)       { publish_ph_setpoint_discovery(); }
+void mqtt_publish_orp_setpoint_discovery_single(void)      { publish_orp_setpoint_discovery(); }
+void mqtt_publish_chlor_output_level_discovery_single(void) { publish_chlor_output_level_discovery(); }
+void mqtt_publish_service_mode_discovery_single(void)      { publish_service_mode_discovery(); }
+void mqtt_publish_backwash_discovery_single(void)          { publish_backwash_discovery(); }
+void mqtt_publish_mode_discovery_single(void)              { publish_mode_discovery(); }
 
 void mqtt_publish_pump_discovery_single(bool include_power_sensors)
 {
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
-    publish_pump_discovery(device_id, mac_suffix, include_power_sensors);
+    publish_pump_discovery(include_power_sensors);
 }
 
 void mqtt_publish_channel_discovery_single(int channel_num, const char *channel_name,
@@ -1851,57 +1367,36 @@ void mqtt_publish_channel_discovery_single(int channel_num, const char *channel_
                                            bool include_pump_mode_select, bool multi_speed_pump,
                                            const char *icon)
 {
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
     ESP_LOGI(TAG, "Publishing discovery for channel %d: %s", channel_num, channel_name);
-    publish_channel_discovery(device_id, mac_suffix, channel_num, channel_name,
+    publish_channel_discovery(channel_num, channel_name,
                               include_state_entities, include_power_sensors,
                               include_pump_mode_select, multi_speed_pump, icon);
 }
 
 void mqtt_publish_system_power_discovery_single(bool include_power_sensors)
 {
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
-    publish_system_power_discovery(device_id, mac_suffix, include_power_sensors);
+    publish_system_power_discovery(include_power_sensors);
 }
 
 void mqtt_publish_light_discovery_single(int zone_num, const char *zone_name, uint8_t multicolor_light_type)
 {
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
     ESP_LOGI(TAG, "Publishing discovery for light zone %d: %s", zone_num, zone_name ? zone_name : "(unnamed)");
-    publish_light_discovery(device_id, mac_suffix, zone_num, zone_name, multicolor_light_type);
+    publish_light_discovery(zone_num, zone_name, multicolor_light_type);
 }
 
 // ======================================================
 // Valve Select Discovery
 // ======================================================
 
-static void publish_valve_discovery(const char *device_id, const char *mac_suffix,
-                                    int valve_num, const char *valve_name)
+static void publish_valve_discovery(int valve_num, const char *valve_name)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    char command_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/valve/%d/state", device_id, valve_num);
-    snprintf(command_topic, sizeof(command_topic), "pool/%s/valve/%d/set", device_id, valve_num);
+    char state_topic[MQTT_TOPIC_MAX];
+    char command_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "valve/%d/state", valve_num);
+    mqtt_topic(command_topic, sizeof(command_topic), "valve/%d/set", valve_num);
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_valve%d", mac_suffix, valve_num);
+    entity_uid(uid, sizeof(uid), "valve%d", valve_num);
 
     char display_name[48];
     if (valve_name && valve_name[0] != '\0') {
@@ -1910,8 +1405,7 @@ static void publish_valve_discovery(const char *device_id, const char *mac_suffi
         snprintf(display_name, sizeof(display_name), "Valve %d", valve_num);
     }
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", display_name);
+    cJSON *root = entity_begin(display_name);
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "command_topic", command_topic);
 
@@ -1922,52 +1416,30 @@ static void publish_valve_discovery(const char *device_id, const char *mac_suffi
     cJSON_AddItemToObject(root, "options", opts);
 
     cJSON_AddStringToObject(root, "value_template", "{{ value_json.state }}");
-    add_entity_ids(root, "select", mac_suffix, uid, "valve_%d", valve_num);
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print valve discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    publish_discovery("select", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "select", uid, "valve_%d", valve_num);
 }
 
 void mqtt_publish_valve_discovery_single(int valve_num, const char *valve_name)
 {
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
     ESP_LOGI(TAG, "Publishing discovery for valve %d: %s", valve_num, valve_name ? valve_name : "(unnamed)");
-    publish_valve_discovery(device_id, mac_suffix, valve_num, valve_name);
+    publish_valve_discovery(valve_num, valve_name);
 }
 
 // ======================================================
 // Favourite Select Discovery
 // ======================================================
 
-static void publish_favourite_discovery(const char *device_id, const char *mac_suffix,
-                                        const pool_state_t *state)
+static void publish_favourite_discovery(const pool_state_t *state)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    char command_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/favourite/state", device_id);
-    snprintf(command_topic, sizeof(command_topic), "pool/%s/favourite/set", device_id);
+    char state_topic[MQTT_TOPIC_MAX];
+    char command_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "favourite/state");
+    mqtt_topic(command_topic, sizeof(command_topic), "favourite/set");
 
     char uid[64];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_favourite", mac_suffix);
+    entity_uid(uid, sizeof(uid), "favourite");
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "Favourite");
+    cJSON *root = entity_begin("Favourite");
     cJSON_AddStringToObject(root, "icon", "mdi:pool");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
     cJSON_AddStringToObject(root, "command_topic", command_topic);
@@ -2020,31 +1492,13 @@ static void publish_favourite_discovery(const char *device_id, const char *mac_s
     cJSON_AddItemToArray(opts, cJSON_CreateString("No Favourite"));
 
     cJSON_AddItemToObject(root, "options", opts);
-    add_entity_ids(root, "select", mac_suffix, uid, "favourite");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print favourite discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    publish_discovery("select", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "select", uid, "favourite");
 }
 
 void mqtt_publish_favourite_discovery_single(const pool_state_t *state)
 {
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
     ESP_LOGI(TAG, "Publishing discovery for favourite select");
-    publish_favourite_discovery(device_id, mac_suffix, state);
+    publish_favourite_discovery(state);
 }
 
 // ======================================================
@@ -2055,20 +1509,17 @@ void mqtt_publish_favourite_discovery_single(const pool_state_t *state)
 // Firmware Update Entity Discovery
 // ======================================================
 
-static void publish_update_discovery(const char *device_id, const char *mac_suffix)
+static void publish_update_discovery(void)
 {
-    char avail_topic[128];
-    char state_topic[128];
-    char command_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(state_topic, sizeof(state_topic), "pool/%s/update/state", device_id);
-    snprintf(command_topic, sizeof(command_topic), "pool/%s/update/install", device_id);
+    char state_topic[MQTT_TOPIC_MAX];
+    char command_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "update/state");
+    mqtt_topic(command_topic, sizeof(command_topic), "update/install");
 
     char uid[80];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_firmware", mac_suffix);
+    entity_uid(uid, sizeof(uid), "firmware");
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "System: Update Firmware");
+    cJSON *root = entity_begin("System: Update Firmware");
     cJSON_AddStringToObject(root, "device_class", "firmware");
     // State is a JSON payload carrying installed_version/latest_version and
     // in_progress/update_percentage (see firmware_update_publish_mqtt_state).
@@ -2085,85 +1536,43 @@ static void publish_update_discovery(const char *device_id, const char *mac_suff
     // Installable update entities conventionally live in the Configuration
     // section (matches core UpdateEntity's default, which MQTT doesn't apply).
     cJSON_AddStringToObject(root, "entity_category", "config");
-    add_entity_ids(root, "update", mac_suffix, uid, "firmware");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print update discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    publish_discovery("update", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "update", uid, "firmware");
 }
 
 // Button that asks the device to check GitHub for a new release now instead
 // of waiting for the periodic check (the HA update platform has no MQTT
 // "check" command of its own).
-static void publish_update_check_discovery(const char *device_id, const char *mac_suffix)
+static void publish_update_check_discovery(void)
 {
-    char avail_topic[128];
-    char command_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(command_topic, sizeof(command_topic), "pool/%s/update/check", device_id);
+    char command_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(command_topic, sizeof(command_topic), "update/check");
 
     char uid[80];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_fw_check", mac_suffix);
+    entity_uid(uid, sizeof(uid), "fw_check");
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "System: Check Updates");
+    cJSON *root = entity_begin("System: Check Updates");
     cJSON_AddStringToObject(root, "command_topic", command_topic);
     cJSON_AddStringToObject(root, "icon", "mdi:update");
     // Same section as the Firmware update entity it belongs with.
     cJSON_AddStringToObject(root, "entity_category", "config");
-    add_entity_ids(root, "button", mac_suffix, uid, "firmware_check");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print update-check button discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    publish_discovery("button", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "button", uid, "firmware_check");
 }
 
 // Button that reboots the device, mirroring the web UI's reboot button on
 // the firmware-update page.
-static void publish_reboot_discovery(const char *device_id, const char *mac_suffix)
+static void publish_reboot_discovery(void)
 {
-    char avail_topic[128];
-    char command_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(command_topic, sizeof(command_topic), "pool/%s/reboot", device_id);
+    char command_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(command_topic, sizeof(command_topic), "reboot");
 
     char uid[80];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_reboot", mac_suffix);
+    entity_uid(uid, sizeof(uid), "reboot");
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "System: Reboot");
+    cJSON *root = entity_begin("System: Reboot");
     cJSON_AddStringToObject(root, "command_topic", command_topic);
     cJSON_AddStringToObject(root, "device_class", "restart");
     cJSON_AddStringToObject(root, "entity_category", "config");
-    add_entity_ids(root, "button", mac_suffix, uid, "reboot");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print reboot button discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    publish_discovery("button", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "button", uid, "reboot");
 }
 
 // Button that clears every retained discovery config for this device and
@@ -2171,55 +1580,31 @@ static void publish_reboot_discovery(const char *device_id, const char *mac_suff
 // entity_id scheme. Mirrors the web UI's reset button on the firmware-update
 // page. The button deletes itself along with the rest and comes back after the
 // reboot.
-static void publish_ha_reset_discovery(const char *device_id, const char *mac_suffix)
+static void publish_ha_reset_discovery(void)
 {
-    char avail_topic[128];
-    char command_topic[128];
-    snprintf(avail_topic, sizeof(avail_topic), "pool/%s/availability", device_id);
-    snprintf(command_topic, sizeof(command_topic), "pool/%s/ha_reset", device_id);
+    char command_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(command_topic, sizeof(command_topic), "ha_reset");
 
     char uid[80];
-    snprintf(uid, sizeof(uid), DISCOVERY_ID_PREFIX "_%s_ha_reset", mac_suffix);
+    entity_uid(uid, sizeof(uid), "ha_reset");
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddStringToObject(root, "name", "System: Reset HA Entities");
+    cJSON *root = entity_begin("System: Reset HA Entities");
     cJSON_AddStringToObject(root, "command_topic", command_topic);
     cJSON_AddStringToObject(root, "icon", "mdi:tag-multiple");
     cJSON_AddStringToObject(root, "entity_category", "config");
-    add_entity_ids(root, "button", mac_suffix, uid, "ha_reset");
-    cJSON_AddStringToObject(root, "availability_topic", avail_topic);
-    cJSON_AddItemToObject(root, "device", build_device_cjson(device_id, mac_suffix));
-
-    char *json_str = cJSON_PrintUnformatted(root);
-    if (!json_str) {
-        ESP_LOGE(TAG, "Failed to print HA reset button discovery JSON");
-        cJSON_Delete(root);
-        return;
-    }
-    publish_discovery("button", uid, json_str);
-    cJSON_free(json_str);
-    cJSON_Delete(root);
+    entity_finish(root, "button", uid, "ha_reset");
 }
 
 void mqtt_publish_update_discovery_single(void)
 {
-    char device_id[32];
-    mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
-
-    publish_update_discovery(device_id, mac_suffix);
-    publish_update_check_discovery(device_id, mac_suffix);
+    publish_update_discovery();
+    publish_update_check_discovery();
 }
 
 void mqtt_publish_discovery(void)
 {
     char device_id[32];
     mqtt_get_device_id(device_id, sizeof(device_id));
-
-    char mac_suffix[DEVICE_MAC_SUFFIX_LEN];
-    device_get_mac_suffix(mac_suffix, sizeof(mac_suffix));
 
     ESP_LOGI(TAG, "Publishing Home Assistant discovery messages for device: %s", device_id);
 
@@ -2249,25 +1634,25 @@ void mqtt_publish_discovery(void)
         // Likewise each heater's spa setpoint, in case the setting was read
         // while MQTT was down and the retained entity is still on the broker.
         for (int i = 0; i < MAX_HEATERS; i++) {
-            remove_heater_spa_setpoint(mac_suffix, i);
+            remove_heater_spa_setpoint(i);
         }
     } else {
-        publish_mode_discovery(device_id, mac_suffix);
+        publish_mode_discovery();
     }
 
     // Firmware update entity (GitHub release tracking) + check-now button
-    publish_update_discovery(device_id, mac_suffix);
-    publish_update_check_discovery(device_id, mac_suffix);
+    publish_update_discovery();
+    publish_update_check_discovery();
 
     // Reboot and HA-entity-reset buttons
-    publish_reboot_discovery(device_id, mac_suffix);
-    publish_ha_reset_discovery(device_id, mac_suffix);
+    publish_reboot_discovery();
+    publish_ha_reset_discovery();
 
     // Note: Channels and lights are NOT published here.
     // They are published individually when first configured (see mqtt_publish.c)
 
     // Favourite select (snapshot state for dynamic options)
-    publish_favourite_discovery(device_id, mac_suffix, &snapshot);
+    publish_favourite_discovery(&snapshot);
 
     // Note: Chemistry (pH/ORP readings and setpoints, chlorinator statistics, chlorine output level),
     // pump speed, service mode and Safety Backwash are NOT published here.
