@@ -1,7 +1,7 @@
 #include "version_broadcast.h"
 #include "bus.h"
+#include "framing.h"
 #include "firmware_version.h"
-#include "pool_state.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_app_desc.h"
@@ -30,19 +30,16 @@ static void version_broadcast_task(void *arg)
     uint8_t major = clamp_u8(ver.major);
     uint8_t minor = clamp_u8(ver.minor);
 
-    // 02 AC 1D FF FF 80 00 0A 0E <hdr_ck> <major> <minor> <data_ck> 03
-    uint8_t frame[14] = {
-        0x02, SELF_DEVICE_ID_HI, SELF_DEVICE_ID_LO, 0xFF, 0xFF, 0x80, 0x00,
-        0x0A, 0x0E, 0x00, major, minor, 0x00, 0x03,
-    };
-    for (int i = 0; i < 9; i++) frame[9] += frame[i];
-    frame[12] = major + minor;
+    // CMD 0x0A Firmware Version broadcast: [major, minor]
+    const uint8_t payload[] = {major, minor};
+    uint8_t frame[FRAMING_MIN_DATA_LEN + sizeof(payload)];
+    int frame_len = framing_build(0xFFFF, 0x0A, payload, sizeof(payload), frame, sizeof(frame));
 
     ESP_LOGI(TAG, "Announcing firmware %s as version %d.%d", app->version, major, minor);
 
     vTaskDelay(pdMS_TO_TICKS(VERSION_BROADCAST_STARTUP_DELAY_MS));
     for (;;) {
-        bus_send_bytes(frame, sizeof(frame));
+        bus_send_bytes(frame, frame_len);
         vTaskDelay(pdMS_TO_TICKS(VERSION_BROADCAST_INTERVAL_MS));
     }
 }

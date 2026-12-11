@@ -21,7 +21,7 @@ typedef int (*tcp_bridge_uart_write_fn)(const char *hex_string);
 // Returns true if message was decoded (suppress raw hex output)
 typedef bool (*tcp_bridge_decode_fn)(const uint8_t *data, int len);
 
-// Called when RX or TX LED should flash
+// Called when the RX LED should flash
 typedef void (*tcp_bridge_led_flash_fn)(void);
 
 // Resync events emitted by the reassembly layer. Each value maps 1:1 to a
@@ -53,7 +53,6 @@ typedef struct {
     tcp_bridge_uart_write_fn uart_write;     // UART write callback
     tcp_bridge_decode_fn decode_message;     // Message decoder callback
     tcp_bridge_led_flash_fn led_flash_rx;    // RX LED callback (can be NULL)
-    tcp_bridge_led_flash_fn led_flash_tx;    // TX LED callback (can be NULL)
     tcp_bridge_resync_fn on_resync;          // Framing resync callback (can be NULL)
 } tcp_bridge_config_t;
 

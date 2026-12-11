@@ -45,10 +45,10 @@ static void framing_resync_one_byte(framing_buffer_t *fb, uint8_t *out_frame, in
 
 framing_packet_type_t framing_classify_packet(uint8_t frame_type_hi, uint8_t frame_type_lo)
 {
-    if (frame_type_hi == 0x80 && frame_type_lo == 0x00) {
+    if (frame_type_hi == FRAMING_TYPE_WITH_DATA && frame_type_lo == 0x00) {
         return FRAME_WITH_DATA;
     }
-    if (frame_type_hi == 0x00 && frame_type_lo == 0x00) {
+    if (frame_type_hi == FRAMING_TYPE_NO_DATA && frame_type_lo == 0x00) {
         return FRAME_NO_DATA;
     }
     return FRAME_INVALID;
@@ -83,6 +83,45 @@ int framing_format_hex(const uint8_t *frame, int len, char *out, size_t out_size
     }
     out[pos] = '\0';
     return (int)pos;
+}
+
+int framing_build(uint16_t dst, uint8_t cmd, const uint8_t *payload, int n,
+                  uint8_t *out, size_t out_size)
+{
+    bool with_data = payload != NULL;
+    if (with_data && n < 0) {
+        return -1;
+    }
+    int len = with_data ? FRAMING_MIN_DATA_LEN + n : FRAMING_NO_DATA_LEN;
+    if (len > UINT8_MAX || len > (int)out_size) {
+        return -1;
+    }
+
+    out[0] = FRAMING_START_BYTE;
+    out[1] = SELF_DEVICE_ID_HI;
+    out[2] = SELF_DEVICE_ID_LO;
+    out[3] = dst >> 8;
+    out[4] = dst & 0xFF;
+    out[5] = with_data ? FRAMING_TYPE_WITH_DATA : FRAMING_TYPE_NO_DATA;
+    out[6] = 0x00;
+    out[7] = cmd;
+    out[8] = (uint8_t)len;
+    uint8_t sum = 0;
+    for (int i = 0; i < FRAMING_PAYLOAD_OFFSET - 1; i++) {
+        sum += out[i];
+    }
+    out[FRAMING_PAYLOAD_OFFSET - 1] = sum;
+
+    if (with_data) {
+        memcpy(&out[FRAMING_PAYLOAD_OFFSET], payload, n);
+        sum = 0;
+        for (int i = 0; i < n; i++) {
+            sum += payload[i];
+        }
+        out[len - 2] = sum;
+    }
+    out[len - 1] = FRAMING_END_BYTE;
+    return len;
 }
 
 void framing_init(framing_buffer_t *fb)

@@ -1,6 +1,7 @@
 #include "register_requester.h"
 #include "message_decoder.h"
 #include "bus.h"
+#include "framing.h"
 #include "pool_state.h"
 #include "config.h"
 #include "freertos/FreeRTOS.h"
@@ -51,17 +52,14 @@ typedef struct {
 
 static QueueHandle_t s_queue = NULL;
 
-// Header bytes for a CMD 0x39 register read request from this firmware (0xAC1D).
-// Header checksum 0x90 = (02+AC+1D+FF+FF+80+00+39+0E) & 0xFF, constant for all requests.
-#define REQUEST_HEADER "02 AC 1D FF FF 80 00 39 0E 90"
-
+// Broadcast a CMD 0x39 Register Request: [register, slot]
 static void send_request(uint8_t reg_id, uint8_t slot, const char *description)
 {
-    uint8_t checksum = reg_id + slot;
-    char msg[48];
-    snprintf(msg, sizeof(msg), "%s %02X %02X %02X 03", REQUEST_HEADER, reg_id, slot, checksum);
-    ESP_LOGI(TAG, "Requesting %s: %s", description, msg);
-    bus_send_message(msg);
+    const uint8_t payload[] = {reg_id, slot};
+    uint8_t frame[FRAMING_MIN_DATA_LEN + sizeof(payload)];
+    int frame_len = framing_build(0xFFFF, 0x39, payload, sizeof(payload), frame, sizeof(frame));
+    ESP_LOGI(TAG, "Requesting %s: register 0x%02X slot 0x%02X", description, reg_id, slot);
+    bus_send_bytes(frame, frame_len);
     vTaskDelay(pdMS_TO_TICKS(REQUEST_INTERVAL_MS));
 }
 
