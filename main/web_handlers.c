@@ -196,12 +196,30 @@ static void send_page_end(httpd_req_t *req)
     httpd_resp_send_chunk(req, NULL, 0);
 }
 
-// A page whose whole body is one fixed string.
+// Links a page's own script, static/<name>.js (listed in PAGE_SCRIPTS), at
+// this point in the page, with the same ?v=<build hash> as app.js. data_attrs
+// passes it values from config.h as attributes such as " data-poll-ms='1000'",
+// which the script reads from document.currentScript.dataset; NULL for none.
+static void send_page_script(httpd_req_t *req, const char *name, const char *data_attrs)
+{
+    send_str(req, "<script src='/static/");
+    send_str(req, name);
+    send_str(req, ".js?v=");
+    send_str(req, asset_version());
+    send_str(req, "'");
+    send_str(req, data_attrs);
+    send_str(req, "></script>");
+}
+
+// A page whose whole body is one fixed string, followed by its script (see
+// send_page_script).
 static esp_err_t send_static_page(httpd_req_t *req, const char *title, web_page_t page,
-                                  const char *body)
+                                  const char *body, const char *script,
+                                  const char *script_data_attrs)
 {
     send_page_start(req, title, page);
     send_str(req, body);
+    send_page_script(req, script, script_data_attrs);
     send_page_end(req);
     return ESP_OK;
 }
@@ -292,90 +310,7 @@ static const char DASHBOARD_PAGE_BODY[] =
     "<a id='fw-chip' class='chip' href='/update' hidden></a>"
     "</div>"
     "<div id='err' role='alert' data-variant='danger' hidden class='mb-4'></div>"
-    "<div id='cards' class='cards'><p class='muted'>Loading&hellip;</p></div>"
-    "<script>"
-    "(function(){"
-    "const $=id=>document.getElementById(id);"
-    "const esc=s=>{const e=document.createElement('i');e.textContent=s;return e.innerHTML;};"
-    "const pill=s=>'<span class=\"pill '+(s==='Off'?'off':/^Auto/.test(s)?'auto':'')+'\">'+esc(s)+'</span>';"
-    // k is escaped here; v is HTML the caller has built (escaping any device strings)
-    "const row=(k,v,sub,mono)=>'<li><span>'+esc(k)+(sub?'<span class=\"sub'+(mono?' mono':'')+'\">'+esc(sub)+'</span>':'')+'</span><span>'+v+'</span></li>';"
-    "const rows=r=>r?'<ul class=\"rows\">'+r+'</ul>':'';"
-    "const card=(icon,title,body)=>'<section class=\"card\"><h2><i class=\"i i-'+icon+'\" aria-hidden=\"true\"></i>'+title+'</h2>'+body+'</section>';"
-    "function render(d){"
-    // Readings are always °C on the bus; the scale only sets how the
-    // Touchscreen displays them, so convert to match it.
-    "const F=d.temperature.scale==='Fahrenheit';"
-    "const t=v=>F?Math.round(v*9/5+32)+'°F':v+'°C';"
-    "const out=[];"
-    // Temperature: the first connected sensor large, the rest and the heaters as rows
-    "const temps=[];"
-    "d.devices.forEach(dv=>{if(!('temperature1' in dv))return;const multi='temperature2' in dv;"
-    "[1,2].forEach(n=>{if(n===2&&!multi)return;"
-    "temps.push({name:dv.name+(multi?' sensor '+n:''),on:dv['temperature'+n+'_connected'],v:dv['temperature'+n]});});});"
-    "const main=temps.find(x=>x.on);let h='',r='';"
-    "if(main)h+='<div class=\"big\">'+t(main.v)+'</div><p class=\"muted small\">'+esc(main.name)+'</p>';"
-    "temps.forEach(x=>{if(x!==main)r+=row(x.name,x.on?t(x.v):'<span class=\"muted\">Not connected</span>');});"
-    "d.heaters.forEach(ht=>{const sp='pool_setpoint' in ht?(F"
-    "?'Pool '+ht.pool_setpoint_f+'°F · Spa '+ht.spa_setpoint_f+'°F'"
-    ":'Pool '+ht.pool_setpoint+'°C · Spa '+ht.spa_setpoint+'°C'):'';"
-    "r+=row('Heater '+(ht.index+1),ht.state?pill(ht.state):'',sp);});"
-    "h+=rows(r);if(h)out.push(card('temp','Temperature',h));"
-    // Water chemistry
-    "const c=d.chlorinator;h='';r='';"
-    "const met=(v,u,lbl,sp)=>'<div class=\"metric\"><b>'+(v!=null?v+(u?'<small> '+u+'</small>':''):'—')+'</b>'"
-    "+'<span class=\"muted small\">'+lbl+(sp!=null?' · target '+sp:'')+'</span></div>';"
-    "const ph=v=>v!=null?v.toFixed(1):v;"
-    "if(c.ph_reading!=null||c.ph_setpoint!=null||c.orp_reading!=null||c.orp_setpoint!=null)"
-    "h+='<div class=\"metrics\">'+met(ph(c.ph_reading),'','pH',ph(c.ph_setpoint))+met(c.orp_reading,'mV','ORP',c.orp_setpoint)+'</div>';"
-    "const rng=(lo,hi,u)=>(lo!=null?lo+u:'—')+' – '+(hi!=null?hi+u:'—');"
-    "if(c.ph_lowest!=null||c.ph_highest!=null)r+=row('pH range measured',rng(c.ph_lowest,c.ph_highest,''));"
-    "if(c.orp_lowest!=null||c.orp_highest!=null)r+=row('ORP range measured',rng(c.orp_lowest,c.orp_highest,' mV'));"
-    "if(c.cell_running_time!=null)r+=row('Cell running time',c.cell_running_time+' h');"
-    "if(c.low_salt_cell_running_time!=null)r+=row('Low salt cell running time',c.low_salt_cell_running_time+' h');"
-    "if(c.previous_day_cell_load!=null)r+=row('Previous day cell load',c.previous_day_cell_load+'%');"
-    "if(c.chlor_output_level!=null)r+=row('Chlorine output level',c.chlor_output_level);"
-    "h+=rows(r);if(h)out.push(card('droplet','Water chemistry',h));"
-    // Equipment
-    "r='';const p=d.pump||{};"
-    "d.channels.forEach(x=>r+=row(x.name||x.type,pill(x.state)));"
-    "(d.valves||[]).forEach(x=>r+=row(x.name,pill(x.state)));"
-    "if(p.speed_rpm!=null)r+=row('Pump speed',p.speed_rpm+' rpm');"
-    "if(p.power_watts!=null)r+=row('Pump power',p.power_watts+' W');"
-    "if(r)out.push(card('fan','Equipment',rows(r)));"
-    // Lighting
-    "r='';"
-    "d.lighting.forEach(z=>{let s=z.state;if(z.active&&z.color)s+=' · '+z.color;r+=row(z.name||'Zone '+z.zone,pill(s));});"
-    "if(d.multicolor_light_type)r+=row('Multicolor light type',esc(d.multicolor_light_type));"
-    "if(r)out.push(card('bulb','Lighting',rows(r)));"
-    // Timers
-    "r='';"
-    "(d.timers||[]).forEach(x=>r+=row(x.start+' – '+x.stop,'<span class=\"mono small muted\">'+esc(x.days)+'</span>','Timer '+x.num));"
-    "if(r)out.push(card('clock','Timers',rows(r)));"
-    // Devices seen on the bus, this bridge included
-    "r='';"
-    "d.devices.forEach(dv=>r+=row(dv.name,dv.firmware_version?'v'+esc(dv.firmware_version):"
-    "'<span class=\"muted\">—</span>',dv.address,true));"
-    "if(r)out.push(card('cpu','Devices',rows(r)));"
-    "$('cards').innerHTML=out.length?out.join(''):"
-    "'<p class=\"muted\">No pool data yet. Readings appear here as the controller reports them on the bus.</p>';"
-    "$('mode').innerHTML=(d.mode?'<span class=\"pill auto\">'+esc(d.mode)+' mode</span>':'')+(d.service_mode?' <span class=\"pill warn\">Service mode</span>':'');"
-    "const age=d.time_since_last_update;"
-    "$('updated').textContent=!age||age==='Never'?'No bus data yet':'Bus updated '+age;}"
-    "let busy=false;"
-    "function load(){if(busy||document.hidden)return;busy=true;"
-    "fetch('/status').then(r=>{if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})"
-    ".then(d=>{render(d);$('err').hidden=true;})"
-    ".catch(e=>showAlert($('err'),\"Couldn't load pool status: \"+e.message,'danger'))"
-    ".finally(()=>{busy=false;});}"
-    "load();setInterval(load," STR(WEB_DASHBOARD_REFRESH_MS) ");"
-    "document.addEventListener('visibilitychange',load);"
-    "fetch('/update/check').then(r=>r.json()).then(u=>{const c=$('fw-chip');"
-    "if(u.update_available)c.innerHTML='<span class=\"dot warn\"></span>Update available: '+esc(u.latest);"
-    "else if(u.checked)c.innerHTML='<span class=\"dot ok\"></span>Firmware up to date';"
-    "else return;c.hidden=false;}).catch(()=>{});"
-    "})();"
-    "</script>";
+    "<div id='cards' class='cards'><p class='muted'>Loading&hellip;</p></div>";
 
 static esp_err_t home_get_handler(httpd_req_t *req)
 {
@@ -401,6 +336,7 @@ static esp_err_t home_get_handler(httpd_req_t *req)
     send_str(req, "</a>");
 
     send_str(req, DASHBOARD_PAGE_BODY);
+    send_page_script(req, "dashboard", " data-refresh-ms='" STR(WEB_DASHBOARD_REFRESH_MS) "'");
     send_page_end(req);
     conn_status_free(&conn);
     return ESP_OK;
@@ -445,42 +381,7 @@ static const char DEVICE_PAGE_TAIL[] =
     "Resetting restarts the device.</span>"
     "<button type='button' id='haResetBtn' class='outline' data-variant='danger'>Reset entities</button></div>"
     "<div id='dangerStatus' role='alert' hidden class='mt-2'></div>"
-    "</section></div>"
-    "<script>"
-    "fetch('/status').then(r=>r.json()).then(d=>{"
-    "if(d.message_counts)document.getElementById('msgs').textContent=messageSummary(d.message_counts);"
-    "if(d.resyncs)document.getElementById('resyncs').textContent=resyncSummary(d.resyncs);"
-    "const m=d.memory;"
-    "if(m)document.getElementById('mem').textContent=m.free_heap+' free (min '+m.min_free_heap+')';"
-    "const devs=d.devices||[];"
-    "if(devs.length){const tb=document.getElementById('devMsgsBody');"
-    "for(const v of devs){const c=v.message_counts||{},tr=tb.insertRow();"
-    "const n=tr.insertCell();n.textContent=v.name+' ';"
-    "const a=document.createElement('span');a.className='muted mono';a.textContent=v.address;n.appendChild(a);"
-    "for(const k of['decoded','unknown']){const td=tr.insertCell();td.className='num';"
-    "td.textContent=(c[k]||0).toLocaleString();}}"
-    "document.getElementById('devMsgs').hidden=false;}"
-    "}).catch(()=>{['msgs','resyncs','mem'].forEach(id=>document.getElementById(id).textContent='Unavailable');});"
-    "(function(){"
-    "const s=document.getElementById('dangerStatus');"
-    "document.getElementById('rebootBtn').addEventListener('click',function(){"
-    "if(!confirm('Restart the device now?'))return;"
-    // A network error means the device restarted before the response
-    // arrived, so treat it the same as success.
-    "fetch('/reboot',{method:'POST'}).then(r=>r.json()).then(function(){"
-    "restartReload(s);"
-    "}).catch(function(){restartReload(s);});});"
-    "document.getElementById('haResetBtn').addEventListener('click',function(){"
-    "if(!confirmRestart('Delete and re-create the Home Assistant entities? Their entity IDs will change.'))return;"
-    "showAlert(s,'Clearing entities...');"
-    // The device restarts once the entities are cleared, so a failed
-    // request means the same thing here as it does for a reboot.
-    "fetch('/ha-reset',{method:'POST'}).then(r=>r.json()).then(function(d){"
-    "if(d.success){restartReload(s,'Entities cleared.');}"
-    "else{showAlert(s,'Error: '+d.message,'danger');}"
-    "}).catch(function(){restartReload(s,'Entities cleared.');});});"
-    "})();"
-    "</script>";
+    "</section></div>";
 
 static const char TCP_BRIDGE_DESC[] =
     "<p>Raw access to the pool bus on TCP port " STR(TCP_BRIDGE_PORT) ", for <code>nc</code> and "
@@ -558,6 +459,7 @@ static esp_err_t device_get_handler(httpd_req_t *req)
                          "Enable TCP bridge",
                          tcp_bridge_get_enabled(), TCP_BRIDGE_DESC);
     send_str(req, DEVICE_PAGE_TAIL);
+    send_page_script(req, "device", NULL);
     send_page_end(req);
 
     conn_status_free(&conn);
@@ -597,41 +499,7 @@ static const char WIFI_PAGE_FORM[] =
     "<button type='button' id='retryScan' class='outline' hidden onclick='scanWiFi()'>Scan again</button>"
     "</div>"
     "<div id='status' role='alert' hidden></div>"
-    "</form>"
-    "<script>"
-    "function showStatus(msg,isError){showAlert(document.getElementById('status'),msg,isError?'danger':'success');}"
-    // /scan answers 202 while the scan is still running; poll until the list arrives.
-    "function scanWiFi(){"
-        "const s=document.getElementById('ssid');"
-        "s.innerHTML='<option value=\"\">Scanning...</option>';"
-        "document.getElementById('retryScan').hidden=true;"
-        "const poll=()=>fetch('/scan')"
-        ".then(r=>{if(r.status===202)return new Promise(ok=>setTimeout(ok," STR(WIFI_SCAN_POLL_MS) ")).then(poll);"
-        "if(!r.ok)throw new Error('Scan failed ('+r.status+')');return r.json();});"
-        "poll().then(data=>{"
-            "s.innerHTML='';"
-            "data.forEach(n=>{const o=document.createElement('option');o.value=n.ssid;"
-            "o.text=n.ssid+' ('+n.rssi+' dBm'+(n.rssi<" STR(WIFI_RSSI_WEAK_DBM) "?', weak':'')+')'+(n.current?' \\u2713':'');"
-            "if(n.current)o.selected=true;s.appendChild(o);});})"
-        ".catch(e=>{"
-            "s.innerHTML='<option value=\"\">No networks found</option>';"
-            "showStatus(e.message,true);"
-            "document.getElementById('retryScan').hidden=false;});}"
-    "document.getElementById('wifiForm').onsubmit=function(e){"
-        "e.preventDefault();const ssid=document.getElementById('ssid').value;"
-        "const pass=document.getElementById('password').value;"
-        "if(!confirmRestart('Connect to '+ssid+'?'))return false;"
-        "const st=document.getElementById('status');showAlert(st,'Saving\\u2026');"
-        // The device comes back on the chosen network, likely at a new
-        // address, so open it by its mDNS name rather than reloading here.
-        "const host=this.dataset.host;"
-        "fetch('/provision',{method:'POST',headers:{'Content-Type':'application/json'},"
-        "body:JSON.stringify({ssid:ssid,password:pass})}).then(r=>r.json()).then(data=>{"
-        "if(data.success){restartReload(st,'Saved.',host?'http://'+host+'.local/':'');}"
-        "else{showStatus('Failed: '+data.message,true);}}).catch(e=>{"
-        "showStatus('Error: '+e,true);});return false;};"
-    "scanWiFi();"
-    "</script>";
+    "</form>";
 
 static esp_err_t wifi_get_handler(httpd_req_t *req)
 {
@@ -646,6 +514,8 @@ static esp_err_t wifi_get_handler(httpd_req_t *req)
     send_str(req, wifi_get_mdns_hostname());   // generated name: no escaping needed
     send_str(req, "'>");
     send_str(req, WIFI_PAGE_FORM);
+    send_page_script(req, "wifi", " data-scan-poll-ms='" STR(WIFI_SCAN_POLL_MS) "'"
+                                  " data-rssi-weak-dbm='" STR(WIFI_RSSI_WEAK_DBM) "'");
     send_page_end(req);
     conn_status_free(&conn);
     return ESP_OK;
@@ -1410,33 +1280,11 @@ static const char STATUS_VIEW_PAGE[] =
     "</div></div>"
     "<p id='time-info' class='lead' hidden></p>"
     "<div id='status-error' role='alert' data-variant='danger' hidden></div>"
-    "<pre class='json'><code id='status-content'>Loading status...</code></pre>"
-    "<script>"
-    "bindJsonDownload('dl-json','pool-controller-status');"
-    "fetch('/status').then(r=>r.json()).then(data=>{"
-    "document.getElementById('status-content').textContent=JSON.stringify(data,null,2);"
-    "let localTime='NTP not synced';"
-    "if(data.current_time&&data.current_time!=='NTP not synced'){"
-    "localTime=fmtDateTime(new Date(data.current_time.replace(' UTC','Z').replace(' ','T')));}"
-    "const ti=document.getElementById('time-info');"
-    "ti.textContent='Device time '+localTime+' \u00b7 last bus update '+data.time_since_last_update;"
-    "ti.hidden=false;"
-    "}).catch(e=>{"
-    "showAlert(document.getElementById('status-error'),'Error loading status: '+e,'danger');"
-    "document.getElementById('status-content').textContent='';"
-    "});"
-    "document.getElementById('copy-btn').addEventListener('click',function(){"
-    // navigator.clipboard needs a secure context, which a plain-http
-    // device page isn't, so copy through a selection instead.
-    "const sel=getSelection(),rg=document.createRange();"
-    "rg.selectNodeContents(document.getElementById('status-content'));"
-    "sel.removeAllRanges();sel.addRange(rg);const ok=document.execCommand('copy');sel.removeAllRanges();"
-    "const b=this.querySelector('span');b.textContent=ok?'Copied':'Copy failed';setTimeout(()=>{b.textContent='Copy';},1500);});"
-    "</script>";
+    "<pre class='json'><code id='status-content'>Loading status...</code></pre>";
 
 static esp_err_t status_view_get_handler(httpd_req_t *req)
 {
-    return send_static_page(req, "Status JSON", PAGE_STATUS, STATUS_VIEW_PAGE);
+    return send_static_page(req, "Status JSON", PAGE_STATUS, STATUS_VIEW_PAGE, "status", NULL);
 }
 
 // ======================================================
@@ -1497,29 +1345,13 @@ static esp_err_t mqtt_config_get_handler(httpd_req_t *req)
     const char *html_end =
         "<button type='submit'>Save</button>"
         "<div id='status' role='alert' hidden class='mt-4'></div>"
-        "</form>"
-        "<script>"
-        "document.getElementById('mqttForm').addEventListener('submit',function(e){"
-        "e.preventDefault();"
-        "if(!confirmRestart('Save the MQTT settings?'))return;"
-        "const data={enabled:document.getElementById('enabled').checked,"
-        "broker:document.getElementById('broker').value,"
-        "port:parseInt(document.getElementById('port').value)||1883,"
-        "username:document.getElementById('username').value,"
-        "password:document.getElementById('password').value};"
-        "fetch('/mqtt_config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})"
-        ".then(r=>r.json()).then(d=>{"
-        "const s=document.getElementById('status');"
-        "if(d.success)restartReload(s,'Saved.');else showAlert(s,d.message,'danger');"
-        "}).catch(()=>{"
-        "showAlert(document.getElementById('status'),'Failed to save configuration','danger');});"
-        "});"
-        "</script>";
+        "</form>";
 
     send_page_start(req, "MQTT", PAGE_MQTT);
     send_str(req, html_start);
     send_str(req, html_fields);
     send_str(req, html_end);
+    send_page_script(req, "mqtt", NULL);
     send_page_end(req);
     free(html_fields);
 
@@ -1629,74 +1461,6 @@ static const char FIRMWARE_PAGE_GITHUB[] =
     "<button type='button' id='ghInstall' hidden>Install</button>"
     "<button type='button' id='ghCheck' class='outline'>Check now</button>"
     "</div>"
-    "<script>"
-    "(function(){"
-    "const s=document.getElementById('ghStatus');"
-    "const p=document.getElementById('ghProgress');"
-    "const vs=document.getElementById('ghVersion');"
-    "const bC=document.getElementById('ghCheck');"
-    "const bI=document.getElementById('ghInstall');"
-    "let polling=false;let last='';let rebooting=false;"
-    // Populate the version dropdown (newest first) only when the list
-    // changes, so an in-progress user selection isn't reset by polling.
-    // "(latest)" marks the release offered as the update, which skips
-    // release candidates (unless one is installed), so it need not be the
-    // first entry.
-    "function fill(list,pre,latest){"
-    "const sig=(list||[]).join(',')+'|'+latest;"
-    "if(vs.dataset.sig===sig)return;"
-    "vs.dataset.sig=sig;vs.innerHTML='';"
-    "(list||[]).forEach(function(v,i){"
-    "const o=document.createElement('option');"
-    "const t=[];if(v===latest)t.push('latest');if(pre&&pre[i])t.push('pre-release');"
-    "o.value=v;o.textContent=v+(t.length?' ('+t.join(', ')+')':'');"
-    "if(v===latest)o.selected=true;vs.appendChild(o);});}"
-    "function render(d){"
-    "if(d.state==='downloading'){"
-    "p.hidden=false;p.value=d.progress||0;"
-    "showAlert(s,'Downloading update '+(d.progress||0)+'%… do not power off.');"
-    "vs.hidden=bC.hidden=bI.hidden=true;return;}"
-    "if(d.state==='success'){p.hidden=false;p.value=100;"
-    "vs.hidden=bC.hidden=bI.hidden=true;"
-    "if(!rebooting){rebooting=true;restartReload(s,'Update installed.');}return;}"
-    "p.hidden=true;"
-    // Hidden while a check runs, so a second click can't start a second poll loop.
-    "bC.hidden=d.state==='checking';"
-    "const have=!!(d.versions&&d.versions.length);"
-    "if(have)fill(d.versions,d.prerelease,d.latest);"
-    "vs.hidden=bI.hidden=!have;"
-    "if(d.state==='checking'){showAlert(s,'Checking for the latest release…');}"
-    "else if(d.state==='error'&&d.error){showAlert(s,'Error: '+d.error,'danger');}"
-    "else if(d.update_available){"
-    "showAlert(s,'Update available: '+d.latest+' (installed '+d.installed+'). ','warning');"
-    "if(d.release_url){const a=document.createElement('a');a.href=d.release_url;a.target='_blank';"
-    "a.textContent='Release notes';s.appendChild(a);}}"
-    "else if(d.checked){showAlert(s,'Up to date ('+d.installed+'). You can reinstall or roll back below.','success');}"
-    "else{showAlert(s,'Latest release not yet checked.');}}"
-    // q='?refresh=1' asks the device to start a check; the reply then reads
-    // 'checking' and polling carries on until the result arrives.
-    "function poll(q){fetch('/update/check'+(q||'')).then(r=>r.json()).then(function(d){"
-    "last=d.state;render(d);"
-    "if(d.state==='downloading'||d.state==='checking'){polling=true;setTimeout(function(){poll();},2000);}"
-    "else{polling=false;}"
-    // A failed poll right after a download means the device rebooted
-    // before we saw the 'success' state — treat it as success.
-    "}).catch(function(){polling=false;"
-    "if(last==='downloading')render({state:'success'});"
-    "else if(q){showAlert(s,'Check failed.','danger');}});}"
-    "bC.addEventListener('click',function(){"
-    "if(polling)return;polling=true;"
-    "showAlert(s,'Checking for the latest release…');"
-    "poll('?refresh=1');});"
-    "bI.addEventListener('click',function(){"
-    "const v=vs.value;if(!v)return;"
-    "if(!confirmRestart('Download and install firmware '+v+' from GitHub?'))return;"
-    "fetch('/update/github?version='+encodeURIComponent(v),{method:'POST'}).then(r=>r.json()).then(function(d){"
-    "if(d.success){if(!polling)poll();}"
-    "else{showAlert(s,'Error: '+(d.message||'could not start'),'danger');}});});"
-    "poll();"
-    "})();"
-    "</script>"
     "<hr>";
 
 static const char FIRMWARE_AUTO_CHECK_DESC[] =
@@ -1720,57 +1484,7 @@ static const char FIRMWARE_PAGE_TAIL[] =
     "</section>"
     "<p class='small muted'><i class='i i-alert' aria-hidden='true'></i> "
     "Installing an update restarts the device. Keep it powered until this page reloads.</p>"
-    "</div>"
-    "<script>"
-    "(function(){"
-    "const input=document.getElementById('firmware');"
-    "const dz=document.getElementById('dropzone');"
-    "input.addEventListener('change',function(){"
-    "document.getElementById('dropText').textContent=input.files[0]?input.files[0].name:"
-    "'Drop a firmware .bin here or choose a file';});"
-    "['dragenter','dragover'].forEach(t=>dz.addEventListener(t,()=>dz.classList.add('over')));"
-    "['dragleave','drop'].forEach(t=>dz.addEventListener(t,()=>dz.classList.remove('over')));"
-    "})();"
-    "document.getElementById('updateForm').addEventListener('submit',function(e){"
-    "e.preventDefault();"
-    "const file=document.getElementById('firmware').files[0];"
-    "if(!file){alert('Please select a file');return;}"
-    "if(!confirmRestart('Install '+file.name+'?'))return;"
-    "const status=document.getElementById('status');"
-    "const progressBar=document.getElementById('progressBar');"
-    "const progressText=document.getElementById('progressText');"
-    "showAlert(status,'Uploading firmware ('+Math.round(file.size/1024)+'KB)...');"
-    "progressBar.value=0;"
-    "progressBar.hidden=false;"
-    "progressText.hidden=false;"
-    "const xhr=new XMLHttpRequest();"
-    "xhr.upload.addEventListener('progress',function(e){"
-    "if(e.lengthComputable){"
-    "const percent=Math.round((e.loaded/e.total)*100);"
-    "progressBar.value=percent;"
-    "progressText.textContent=percent+'% ('+Math.round(e.loaded/1024)+'KB / '+Math.round(e.total/1024)+'KB)';"
-    "}});"
-    "xhr.addEventListener('load',function(){"
-    "if(xhr.status===200){"
-    "const resp=JSON.parse(xhr.responseText);"
-    "if(resp.success){"
-    "progressBar.hidden=true;progressText.hidden=true;"
-    "restartReload(status,'Update installed.');"
-    "}else{"
-    "showAlert(status,'Error: '+resp.message,'danger');"
-    "}}else{"
-    "showAlert(status,'Upload failed (HTTP '+xhr.status+')','danger');"
-    "}});"
-    "xhr.addEventListener('error',function(){"
-    "showAlert(status,'Network error during upload','danger');});"
-    "xhr.addEventListener('timeout',function(){"
-    "showAlert(status,'Upload timeout - try again','danger');});"
-    "xhr.open('POST','/update',true);"
-    "xhr.timeout=120000;"
-    "xhr.setRequestHeader('Content-Type','application/octet-stream');"
-    "xhr.send(file);"
-    "});"
-    "</script>";
+    "</div>";
 
 static esp_err_t update_get_handler(httpd_req_t *req)
 {
@@ -1790,6 +1504,7 @@ static esp_err_t update_get_handler(httpd_req_t *req)
                          "Check for new releases automatically",
                          firmware_update_get_auto_check(), FIRMWARE_AUTO_CHECK_DESC);
     send_str(req, FIRMWARE_PAGE_TAIL);
+    send_page_script(req, "firmware", NULL);
     send_page_end(req);
     return ESP_OK;
 }
@@ -2241,62 +1956,12 @@ static const char UNKNOWN_MSGS_PAGE[] =
     "<table><colgroup><col style='width:26%'><col style='width:8%'><col><col style='width:8%'><col style='width:22%'></colgroup>"
     "<thead><tr><th>From &rarr; to</th><th>CMD</th><th>Payload</th><th class='num'>Hits</th><th>Last seen</th></tr></thead>"
     "<tbody id='unk-tbody'></tbody></table>"
-    "</div>"
-    "<script>"
-    "bindJsonDownload('dl-json','pool-controller-unknown-msgs');"
-    "function fmtTime(ts){return ts>0?fmtDateTime(new Date(ts*1000)):'Unknown';}"
-    "function mkEl(tag,txt,cls){"
-    "const el=document.createElement(tag);"
-    "if(txt!==undefined)el.textContent=txt;"
-    "if(cls)el.className=cls;"
-    "return el;}"
-    "function load(){"
-    "fetch('/unknown_msgs').then(r=>r.json()).then(data=>{"
-    "const count=data.count||0;"
-    "document.getElementById('unk-count').textContent="
-    "count+' unique frame'+(count!==1?'s':'')+'. ';"
-    "const empty=document.getElementById('unk-empty');"
-    "const tbl=document.getElementById('unk-table');"
-    "const tbody=document.getElementById('unk-tbody');"
-    "tbody.innerHTML='';"
-    "empty.hidden=count!==0;tbl.hidden=count===0;"
-    "const entries=[...(data.entries||[])];"
-    "entries.sort((a,b)=>b.last_seen-a.last_seen);"
-    "entries.forEach(e=>{"
-    "const tr=mkEl('tr',undefined,'row-toggle'+(e.is_error?' err':''));"
-    // From -> to: source name (+ reason tag) over both addresses
-    "const who=mkEl('td');"
-    "who.appendChild(document.createTextNode((e.src_name||e.src)+' \\u2192 '+(e.dst_name||e.dst)));"
-    "if(e.reason!=='unhandled')who.appendChild(mkEl('span',e.reason.replace(/_/g,' '),'tag'+(e.is_error?' err':'')));"
-    "who.appendChild(mkEl('div',e.src+' \\u2192 '+e.dst,'mono muted'));"
-    "tr.appendChild(who);"
-    "tr.appendChild(mkEl('td',e.cmd,'mono'));"
-    "tr.appendChild(mkEl('td',e.payload||'(empty)','mono'));"
-    "tr.appendChild(mkEl('td',String(e.hits),'num'));"
-    "tr.appendChild(mkEl('td',fmtTime(e.last_seen),'small muted'));"
-    // Detail row: the full raw frame and first-seen time, shown on click
-    "const det=mkEl('tr',undefined,'detail');det.hidden=true;"
-    "const dtd=mkEl('td');dtd.colSpan=5;"
-    "dtd.appendChild(document.createTextNode('Raw frame: '));"
-    "dtd.appendChild(mkEl('code',e.raw||'(empty)'));"
-    "if(e.raw_len>" STR(UNKNOWN_BUFFER_MAX_RAW_BYTES) ")"
-    "dtd.appendChild(document.createTextNode(' (first " STR(UNKNOWN_BUFFER_MAX_RAW_BYTES) " bytes of '+e.raw_len+')'));"
-    "dtd.appendChild(mkEl('div','First seen '+fmtTime(e.first_seen),'muted mt-2'));"
-    "det.appendChild(dtd);"
-    "tr.addEventListener('click',()=>{det.hidden=!det.hidden;});"
-    "tbody.appendChild(tr);tbody.appendChild(det);});"
-    "}).catch(err=>{"
-    "showAlert(document.getElementById('unk-error'),'Error loading data: '+err,'danger');});}"
-    "load();"
-    "document.getElementById('clear-btn').addEventListener('click',function(){"
-    "if(!confirm('Clear all unknown message records?'))return;"
-    "fetch('/unknown_msgs/clear',{method:'POST'}).then(()=>load()).catch(err=>{"
-    "showAlert(document.getElementById('unk-error'),'Clear failed: '+err,'danger');});});"
-    "</script>";
+    "</div>";
 
 static esp_err_t unknown_msgs_view_handler(httpd_req_t *req)
 {
-    return send_static_page(req, "Unknown messages", PAGE_UNKNOWN, UNKNOWN_MSGS_PAGE);
+    return send_static_page(req, "Unknown messages", PAGE_UNKNOWN, UNKNOWN_MSGS_PAGE, "unknown_msgs",
+                            " data-raw-max-bytes='" STR(UNKNOWN_BUFFER_MAX_RAW_BYTES) "'");
 }
 
 // ======================================================
@@ -2332,143 +1997,15 @@ static esp_err_t log_view_handler(httpd_req_t *req)
         "<input id='tx-hex' type='text' class='mono' autocomplete='off' spellcheck='false' "
         "placeholder='Send hex to bus, e.g. 02 00 50 FF FF 03'>"
         "<button id='tx-btn' type='submit' class='outline' disabled>Send</button>"
-        "</form>"
-        "<script>"
-        "const CAP=" STR(WEB_LOG_BROWSER_MAX_LINES) ",SHOW=" STR(WEB_LOG_DISPLAY_MAX_LINES) ";"
-        "const lines=[];let bytes=0,trimmed=0,partial='',paused=false,filter='',ws=null,everOpen=false,state='Connecting…';"
-        "let captureStart=new Date(),gaps=0,reconnects=0;"
-        "const logEl=document.getElementById('log'),statEl=document.getElementById('log-status');"
-        "function matches(l){return !filter||l.toLowerCase().includes(filter);}"
-        "function fmtSize(b){return b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(1)+' MB';}"
-        "function status(){"
-        "let s=state+' · '+lines.length+' lines · '+fmtSize(bytes);"
-        "if(trimmed)s+=' · '+trimmed+' oldest lines discarded (page keeps '+CAP+')';"
-        "if(paused)s+=' · paused';"
-        "statEl.textContent=s;}"
-        "function lineEl(l){"
-        "const s=document.createElement('span'),m=/^([EWIDV]) \\(/.exec(l);"
-        "if(m)s.className='l'+m[1];else if(l.startsWith('--- '))s.className='lM';"
-        "s.textContent=l+'\\n';return s;}"
-        "function render(){"
-        "const out=[];"
-        "for(let i=lines.length-1;i>=0&&out.length<SHOW;i--){if(matches(lines[i]))out.push(lines[i]);}"
-        "const f=document.createDocumentFragment();"
-        "for(let i=out.length-1;i>=0;i--)f.appendChild(lineEl(out[i]));"
-        "logEl.replaceChildren(f);"
-        "logEl.scrollTop=logEl.scrollHeight;}"
-        "function add(newLines){"
-        "for(const l of newLines){lines.push(l);bytes+=l.length+1;"
-        "if(/^--- \\d+ lines dropped ---$/.test(l))gaps++;else if(l==='--- reconnected ---')reconnects++;}"
-        "if(lines.length>CAP+1000){const n=lines.length-CAP;"
-        "for(let i=0;i<n;i++)bytes-=lines[i].length+1;lines.splice(0,n);trimmed+=n;}"
-        "if(!paused){"
-        "const show=newLines.filter(matches);"
-        "if(show.length){"
-        "const atEnd=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<40;"
-        "const f=document.createDocumentFragment();"
-        "for(const l of show)f.appendChild(lineEl(l));"
-        "logEl.appendChild(f);"
-        // Keep the rendered view bounded; when the user has scrolled up, shift
-        // scrollTop by the height removed so the text they're reading stays put
-        "if(logEl.childNodes.length>SHOW){const h=logEl.scrollHeight;"
-        "while(logEl.childNodes.length>SHOW)logEl.firstChild.remove();"
-        "if(!atEnd)logEl.scrollTop-=h-logEl.scrollHeight;}"
-        "if(atEnd)logEl.scrollTop=logEl.scrollHeight;}}"
-        "status();}"
-        "function connect(){"
-        "ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws/log');"
-        "ws.onopen=()=>{if(everOpen)add(['--- reconnected ---']);everOpen=true;state='Live';txBtn.disabled=false;"
-        "document.getElementById('log-dot').className='dot ok';status();};"
-        "ws.onmessage=e=>{const parts=(partial+e.data).split('\\n');partial=parts.pop();"
-        "add(parts.map(l=>l.replace(/\\r$/,'')));};"
-        "ws.onclose=()=>{state='Disconnected, retrying…';txBtn.disabled=true;"
-        "document.getElementById('log-dot').className='dot bad';status();ws=null;setTimeout(connect,2000);};"
-        "ws.onerror=()=>{try{ws.close();}catch(_){}};}"
-        "setInterval(()=>{if(ws&&ws.readyState===1)ws.send('k');}," STR(WEB_LOG_KEEPALIVE_MS) ");"
-        // The device logs the send (and any parse/collision error); the frame's
-        // echo then comes back decoded as an RX MSG line. The text is left in
-        // the box so the same frame can be resent.
-        "const txBtn=document.getElementById('tx-btn'),txHex=document.getElementById('tx-hex');"
-        "document.getElementById('tx-form').addEventListener('submit',function(e){"
-        "e.preventDefault();const v=txHex.value.trim();"
-        "const ok=/^[0-9a-f]{2}(\\s*[0-9a-f]{2})*$/i.test(v);"
-        "if(ok)txHex.removeAttribute('aria-invalid');else txHex.setAttribute('aria-invalid','true');"
-        "if(ok&&ws&&ws.readyState===1)ws.send('" WEB_LOG_TX_PREFIX "'+v);});"
-        "document.getElementById('pause-btn').addEventListener('click',function(){"
-        "paused=!paused;this.querySelector('span').textContent=paused?'Resume':'Pause';"
-        "document.getElementById('pause-icon').className='i i-'+(paused?'play':'pause');"
-        "if(!paused)render();status();});"
-        "document.getElementById('clear-btn').addEventListener('click',function(){"
-        "if(lines.length&&!confirm('Discard the '+lines.length+' captured lines?'))return;"
-        "lines.length=0;bytes=0;trimmed=0;gaps=0;reconnects=0;captureStart=new Date();render();status();});"
-        "document.getElementById('filter').addEventListener('input',function(){"
-        "filter=this.value.toLowerCase();render();});"
-        // Download header: a '#'-commented summary from /status, fetched at
-        // download time so it includes devices learned during the capture.
-        // It sits above the log because the decoder replay test skips lines
-        // before the first RX MSG but treats lines after one as its output.
-        // SSID, IP addresses and serial numbers are left out on purpose, as
-        // the file is meant to be attached to public bug reports.
-        "function fmtLocal(d){return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate())+' '"
-        "+pad2(d.getHours())+':'+pad2(d.getMinutes())+':'+pad2(d.getSeconds());}"
-        // A UTC offset rather than the IANA zone name, which names a city.
-        "function fmtOff(d){const o=-d.getTimezoneOffset(),a=Math.abs(o);"
-        "return'UTC'+(o<0?'-':'+')+pad2(Math.floor(a/60))+':'+pad2(a%60);}"
-        "function fmtDur(ms){const s=Math.floor(ms/1000),d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);"
-        "return(d?d+'d ':'')+(d||h?h+'h ':'')+m+'m';}"
-        "function known(v,f){return v===null||v===undefined?'unknown':f(v);}"
-        "const yn=v=>v?'yes':'no';"
-        "function header(st,err,unk,end){"
-        "const h=['Pool Controller debug log'];"
-        "h.push('Captured:  '+fmtLocal(captureStart)+' to '+fmtLocal(end)+' ('+fmtOff(end)+')');"
-        "h.push('Lines:     '+lines.length+' ('+trimmed+' oldest discarded by the page, '+gaps+' device gaps, '+reconnects+' reconnects)');"
-        "if(!st){h.push('Status:    unavailable ('+err+')');}else{"
-        "const f=st.firmware||{},m=st.memory||{};"
-        "h.push('Firmware:  '+f.version+' (IDF '+f.idf_version+'), built '+f.compile_time);"
-        "h.push('Uptime:    '+fmtDur(st.current_ms||0)+'   Free heap: '+m.free_heap+' (min '+m.min_free_heap+')'"
-        "+'   WiFi RSSI: '+known(st.wifi_rssi,v=>v+' dBm'+(v<" STR(WIFI_RSSI_WEAK_DBM) "?' (weak)':'')));"
-        "h.push('System:    heaters '+known(st.heaters_configured,String)+', solar '+known(st.has_solar,yn)"
-        "+', separate pool/spa modes '+known(st.separate_pool_spa_modes,yn));"
-        "const devs=st.devices||[];h.push('','Devices:');"
-        "if(!devs.length)h.push('  (none seen yet)');"
-        "const w=Math.max(4,...devs.map(d=>d.name.length));"
-        "for(const d of devs){const c=d.message_counts||{};"
-        "h.push('  '+d.address+'  '+d.name.padEnd(w)+'  fw '+String(d.firmware_version||'?').padEnd(6)"
-        "+'decoded '+String(c.decoded).padStart(7)+'  unknown '+String(c.unknown).padStart(6));}"
-        "h.push('','Message counts: '+(st.message_counts?messageSummary(st.message_counts):'unknown')"
-        "+', resyncs '+resyncSummary(st.resyncs||{}));}"
-        // Unknown-message signatures, most hits first: already deduplicated,
-        // so a capture arrives with its own summary of protocol gaps. Broken
-        // frames are left out: this is for valid frames the decoder doesn't
-        // handle yet, and resyncs are already counted above.
-        "h.push('');"
-        "if(!unk.data){h.push('Unknown signatures: unavailable ('+unk.err+')');}else{"
-        "const es=(unk.data.entries||[]).filter(e=>!e.is_error).sort((a,b)=>b.hits-a.hits);"
-        "const tot=es.reduce((s,e)=>s+e.hits,0);"
-        "h.push('Unknown signatures (valid frames, most hits first): '+es.length+' held, '+tot+' hits');"
-        "if(es.length){"
-        "const sw=Math.max(...es.map(e=>e.src_name.length)),dw=Math.max(...es.map(e=>e.dst_name.length));"
-        "for(const e of es)h.push('  '+String(e.hits).padStart(7)+'  '+e.cmd+'  '+e.src_name.padEnd(sw)+' -> '+e.dst_name.padEnd(dw)"
-        "+'  '+(e.payload||'(empty)')+(e.reason!=='unhandled'?'  ['+e.reason+']':'')"
-        "+(e.raw_len>" STR(UNKNOWN_BUFFER_MAX_RAW_BYTES) "?'  (truncated, '+e.raw_len+' bytes)':''));}}"
-        "return h.map(l=>l?'# '+l:'#').join('\\n')+'\\n# ---\\n';}"
-        // Fetches JSON with a timeout, so a stalled request can't hold up the
-        // download. Returns {data} or {err}.
-        "async function getJson(u){try{const ac=new AbortController(),t=setTimeout(()=>ac.abort(),5000);"
-        "const r=await fetch(u,{signal:ac.signal});clearTimeout(t);"
-        "if(!r.ok)throw new Error('HTTP '+r.status);return{data:await r.json()};}"
-        "catch(e){return{err:e.message||String(e)};}}"
-        "document.getElementById('dl-btn').addEventListener('click',async function(){"
-        "const d=new Date();const[s,unk]=await Promise.all([getJson('/status'),getJson('/unknown_msgs')]);"
-        "const name=stampedName('pool-controller-log','txt',d);"
-        "const text=header(s.data||null,s.err,unk,d)+lines.join('\\n')+(lines.length?'\\n':'')+partial;"
-        "const url=URL.createObjectURL(new Blob([text],{type:'text/plain'}));"
-        "const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();"
-        "a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);});"
-        "connect();status();"
-        "</script>";
+        "</form>";
 
-    return send_static_page(req, "Debug log", PAGE_LOG, page_content);
+    return send_static_page(req, "Debug log", PAGE_LOG, page_content, "log",
+                            " data-browser-max-lines='" STR(WEB_LOG_BROWSER_MAX_LINES) "'"
+                            " data-display-max-lines='" STR(WEB_LOG_DISPLAY_MAX_LINES) "'"
+                            " data-keepalive-ms='" STR(WEB_LOG_KEEPALIVE_MS) "'"
+                            " data-rssi-weak-dbm='" STR(WIFI_RSSI_WEAK_DBM) "'"
+                            " data-raw-max-bytes='" STR(UNKNOWN_BUFFER_MAX_RAW_BYTES) "'"
+                            " data-tx-prefix='" WEB_LOG_TX_PREFIX "'");
 }
 
 // ======================================================
@@ -2613,6 +2150,13 @@ extern const char _binary_oat_min_css_start[];
 extern const char _binary_app_css_start[];
 extern const char _binary_app_js_start[];
 
+// Each page's own script, main/static/<name>.js, linked by send_page_script.
+// A new one is added here and to EMBED_TXTFILES in main/CMakeLists.txt.
+#define PAGE_SCRIPTS(X) \
+    X(dashboard) X(device) X(wifi) X(status) X(mqtt) X(firmware) X(unknown_msgs) X(log)
+#define DECLARE_PAGE_SCRIPT(name) extern const char _binary_##name##_js_start[];
+PAGE_SCRIPTS(DECLARE_PAGE_SCRIPT)
+
 // --- File table ---
 
 static const static_file_t STATIC_FILES[] = {
@@ -2653,6 +2197,16 @@ static const static_file_t STATIC_FILES[] = {
         .content_type  = "application/javascript",
         .cache_control = "max-age=604800",
     },
+    // Linked with ?v=<build hash> too (send_page_script). Unlike app.js they
+    // hold non-ASCII text (°, ·, …), so their charset is given
+#define PAGE_SCRIPT_FILE(name) {                                   \
+        .uri           = "/static/" #name ".js",                   \
+        .content       = _binary_##name##_js_start,                \
+        .content_end   = NULL,                                     \
+        .content_type  = "application/javascript; charset=utf-8",  \
+        .cache_control = "max-age=604800",                         \
+    },
+    PAGE_SCRIPTS(PAGE_SCRIPT_FILE)
 };
 #define STATIC_FILES_COUNT (sizeof(STATIC_FILES) / sizeof(STATIC_FILES[0]))
 
