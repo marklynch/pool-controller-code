@@ -796,11 +796,19 @@ static esp_err_t status_get_handler(httpd_req_t *req)
 {
     const esp_app_desc_t *app_desc = esp_app_get_description();
 
+    // A snapshot, so the JSON is built without holding the state mutex. It goes
+    // on the heap: the whole state is too big to copy onto the httpd stack
+    pool_state_t *state = malloc(sizeof(*state));
+    if (!state) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
+        return ESP_FAIL;
+    }
     if (xSemaphoreTake(s_pool_state_mutex, pdMS_TO_TICKS(MUTEX_TIMEOUT_MS)) != pdTRUE) {
+        free(state);
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to acquire state mutex");
         return ESP_FAIL;
     }
-    pool_state_t state = s_pool_state;
+    *state = s_pool_state;
     xSemaphoreGive(s_pool_state_mutex);
 
     cJSON *root = cJSON_CreateObject();
@@ -817,26 +825,26 @@ static esp_err_t status_get_handler(httpd_req_t *req)
 
     // Message decode counters
     cJSON *msg_counts = cJSON_CreateObject();
-    cJSON_AddNumberToObject(msg_counts, "decoded", state.messages_decoded_total);
-    cJSON_AddNumberToObject(msg_counts, "unknown", state.messages_unknown_total);
+    cJSON_AddNumberToObject(msg_counts, "decoded", state->messages_decoded_total);
+    cJSON_AddNumberToObject(msg_counts, "unknown", state->messages_unknown_total);
     cJSON_AddItemToObject(root, "message_counts", msg_counts);
 
     // Frame resync counters (bridge reassembly layer; see pool_state.h)
     cJSON *resyncs = cJSON_CreateObject();
-    cJSON_AddNumberToObject(resyncs, "total", state.resyncs_total);
+    cJSON_AddNumberToObject(resyncs, "total", state->resyncs_total);
     for (int r = 0; r < FRAMING_RESULT_COUNT; r++) {
         if (framing_result_is_resync(r)) {
             char name_buf[24];
             cJSON_AddNumberToObject(resyncs, framing_result_name(r, name_buf, sizeof(name_buf)),
-                                    state.resyncs[r]);
+                                    state->resyncs[r]);
         }
     }
     cJSON_AddItemToObject(root, "resyncs", resyncs);
 
     // Devices observed on the bus
     cJSON *devices = cJSON_CreateArray();
-    for (int i = 0; i < state.num_seen_devices; i++) {
-        const seen_device_t *d = &state.seen_devices[i];
+    for (int i = 0; i < state->num_seen_devices; i++) {
+        const seen_device_t *d = &state->seen_devices[i];
         char addr_str[8], name_buf[16];
         snprintf(addr_str, sizeof(addr_str), "0x%02X%02X", d->addr_hi, d->addr_lo);
         const char *name = get_device_name(d->addr_hi, d->addr_lo, name_buf, sizeof(name_buf));
@@ -870,26 +878,26 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     // Temperature scale (per-heater setpoints live in the heaters[] array below;
     // current readings live per-device above).
     cJSON *temperature = cJSON_CreateObject();
-    cJSON_AddStringToObject(temperature, "scale", state.temp_scale_fahrenheit ? "Fahrenheit" : "Celsius");
+    cJSON_AddStringToObject(temperature, "scale", state->temp_scale_fahrenheit ? "Fahrenheit" : "Celsius");
     cJSON_AddItemToObject(root, "temperature", temperature);
 
     // Heaters (configured heaters that have on/off state and/or setpoints)
     cJSON *heaters_arr = cJSON_CreateArray();
     for (int i = 0; i < MAX_HEATERS; i++) {
         bool config_known;
-        if (!heater_configured(&state, i, &config_known)) {
+        if (!heater_configured(state, i, &config_known)) {
             continue;
         }
-        if (!state.heaters[i].valid && !heater_setpoint_valid(&state.heaters[i])) {
+        if (!state->heaters[i].valid && !heater_setpoint_valid(&state->heaters[i])) {
             continue;
         }
         cJSON *heater = cJSON_CreateObject();
         cJSON_AddNumberToObject(heater, "index", i);
-        if (state.heaters[i].valid) {
-            cJSON_AddStringToObject(heater, "state", state.heaters[i].on ? "On" : "Off");
+        if (state->heaters[i].valid) {
+            cJSON_AddStringToObject(heater, "state", state->heaters[i].on ? "On" : "Off");
         }
-        if (state.heaters[i].gas_heater_valid) {
-            const pool_heater_t *h = &state.heaters[i];
+        if (state->heaters[i].gas_heater_valid) {
+            const pool_heater_t *h = &state->heaters[i];
             cJSON *gs = cJSON_CreateObject();
             cJSON_AddStringToObject(gs, "status",
                 h->status < HEATER_STATUS_NAME_COUNT ? HEATER_STATUS_NAMES[h->status] : "unknown");
@@ -902,28 +910,28 @@ static esp_err_t status_get_handler(httpd_req_t *req)
             cJSON_AddBoolToObject(gs, "cooling_available", h->cooling_available);
             cJSON_AddItemToObject(heater, "gas_status", gs);
         }
-        if (heater_setpoint_valid(&state.heaters[i])) {
-            cJSON_AddNumberToObject(heater, "pool_setpoint",   state.heaters[i].pool_setpoint);
-            cJSON_AddNumberToObject(heater, "spa_setpoint",    state.heaters[i].spa_setpoint);
-            cJSON_AddNumberToObject(heater, "pool_setpoint_f", state.heaters[i].pool_setpoint_f);
-            cJSON_AddNumberToObject(heater, "spa_setpoint_f",  state.heaters[i].spa_setpoint_f);
+        if (heater_setpoint_valid(&state->heaters[i])) {
+            cJSON_AddNumberToObject(heater, "pool_setpoint",   state->heaters[i].pool_setpoint);
+            cJSON_AddNumberToObject(heater, "spa_setpoint",    state->heaters[i].spa_setpoint);
+            cJSON_AddNumberToObject(heater, "pool_setpoint_f", state->heaters[i].pool_setpoint_f);
+            cJSON_AddNumberToObject(heater, "spa_setpoint_f",  state->heaters[i].spa_setpoint_f);
         }
         cJSON_AddItemToArray(heaters_arr, heater);
     }
     cJSON_AddItemToObject(root, "heaters", heaters_arr);
 
     // Mode
-    if (state.mode_valid) {
-        const char *mode_str = (state.mode == MODE_SPA) ? "Spa" :
-                               (state.mode == MODE_POOL) ? "Pool" : "Unknown";
+    if (state->mode_valid) {
+        const char *mode_str = (state->mode == MODE_SPA) ? "Spa" :
+                               (state->mode == MODE_POOL) ? "Pool" : "Unknown";
         cJSON_AddStringToObject(root, "mode", mode_str);
     } else {
         cJSON_AddNullToObject(root, "mode");
     }
 
     // Touchscreen's "Use separate pool and spa modes" setting (register 0x64)
-    if (state.separate_pool_spa_modes_valid) {
-        cJSON_AddBoolToObject(root, "separate_pool_spa_modes", state.separate_pool_spa_modes);
+    if (state->separate_pool_spa_modes_valid) {
+        cJSON_AddBoolToObject(root, "separate_pool_spa_modes", state->separate_pool_spa_modes);
     } else {
         cJSON_AddNullToObject(root, "separate_pool_spa_modes");
     }
@@ -934,7 +942,7 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     bool heaters_known = true;
     for (int i = 0; i < MAX_HEATERS; i++) {
         bool known;
-        if (heater_configured(&state, i, &known)) {
+        if (heater_configured(state, i, &known)) {
             heaters_configured++;
         }
         heaters_known = heaters_known && known;
@@ -949,10 +957,10 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     // any channel configuration has been received
     bool any_channel = false, has_solar = false;
     for (int i = 0; i < MAX_CHANNELS; i++) {
-        if (!state.channels[i].configured) continue;
+        if (!state->channels[i].configured) continue;
         any_channel = true;
-        if (state.channels[i].type == CHANNEL_TYPE_SOLAR ||
-            state.channels[i].type == CHANNEL_TYPE_SOLAR_CONTROLLER) {
+        if (state->channels[i].type == CHANNEL_TYPE_SOLAR ||
+            state->channels[i].type == CHANNEL_TYPE_SOLAR_CONTROLLER) {
             has_solar = true;
         }
     }
@@ -971,15 +979,15 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     }
 
     // Controller service mode (CMD 0x12 status bitfield, bit 1)
-    if (state.service_mode_valid) {
-        cJSON_AddBoolToObject(root, "service_mode", state.service_mode);
+    if (state->service_mode_valid) {
+        cJSON_AddBoolToObject(root, "service_mode", state->service_mode);
     } else {
         cJSON_AddNullToObject(root, "service_mode");
     }
 
     // VX 11S v3 chlorinator Safety Backwash (CMD 0x1C)
-    if (state.backwash_valid) {
-        cJSON_AddBoolToObject(root, "backwash", state.backwash_active);
+    if (state->backwash_valid) {
+        cJSON_AddBoolToObject(root, "backwash", state->backwash_active);
     } else {
         cJSON_AddNullToObject(root, "backwash");
     }
@@ -987,20 +995,20 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     // Channels (excludes heater and light-zone channels — those appear in their own sections)
     cJSON *channels = cJSON_CreateArray();
     for (int i = 0; i < MAX_CHANNELS; i++) {
-        if (!state.channels[i].configured ||
-            state.channels[i].type == CHANNEL_TYPE_HEATER ||
-            state.channels[i].type == CHANNEL_TYPE_SECONDARY_HEATER ||
-            state.channels[i].type == CHANNEL_TYPE_LIGHT_ZONE) {
+        if (!state->channels[i].configured ||
+            state->channels[i].type == CHANNEL_TYPE_HEATER ||
+            state->channels[i].type == CHANNEL_TYPE_SECONDARY_HEATER ||
+            state->channels[i].type == CHANNEL_TYPE_LIGHT_ZONE) {
             continue;
         }
-        const char *type_name  = get_channel_type_name(state.channels[i].type);
-        const char *state_name = channel_state_name(state.channels[i].state);
+        const char *type_name  = get_channel_type_name(state->channels[i].type);
+        const char *state_name = channel_state_name(state->channels[i].state);
         cJSON *ch = cJSON_CreateObject();
-        cJSON_AddNumberToObject(ch, "id",    state.channels[i].id);
-        cJSON_AddStringToObject(ch, "name",  state.channels[i].name[0] ? state.channels[i].name : type_name);
+        cJSON_AddNumberToObject(ch, "id",    state->channels[i].id);
+        cJSON_AddStringToObject(ch, "name",  state->channels[i].name[0] ? state->channels[i].name : type_name);
         cJSON_AddStringToObject(ch, "type",  type_name);
         cJSON_AddStringToObject(ch, "state", state_name);
-        cJSON_AddBoolToObject(ch, "active", state.channels[i].active);
+        cJSON_AddBoolToObject(ch, "active", state->channels[i].active);
         cJSON_AddItemToArray(channels, ch);
     }
     cJSON_AddItemToObject(root, "channels", channels);
@@ -1008,51 +1016,51 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     // Lighting
     cJSON *lighting = cJSON_CreateArray();
     for (int i = 0; i < MAX_LIGHT_ZONES; i++) {
-        if (!state.lighting[i].configured) continue;
-        const char *state_name = off_auto_on_name(state.lighting[i].state);
-        const char *color_name = (state.lighting[i].color < LIGHTING_COLOR_COUNT) ?
-                                 LIGHTING_COLOR_NAMES[state.lighting[i].color] : "Unknown";
+        if (!state->lighting[i].configured) continue;
+        const char *state_name = off_auto_on_name(state->lighting[i].state);
+        const char *color_name = (state->lighting[i].color < LIGHTING_COLOR_COUNT) ?
+                                 LIGHTING_COLOR_NAMES[state->lighting[i].color] : "Unknown";
         cJSON *zone = cJSON_CreateObject();
-        cJSON_AddNumberToObject(zone, "zone", state.lighting[i].zone);
-        if (state.lighting[i].name_valid &&
-            state.lighting[i].name_id < LIGHT_ZONE_NAME_COUNT) {
-            cJSON_AddStringToObject(zone, "name", LIGHT_ZONE_NAME_TABLE[state.lighting[i].name_id]);
+        cJSON_AddNumberToObject(zone, "zone", state->lighting[i].zone);
+        if (state->lighting[i].name_valid &&
+            state->lighting[i].name_id < LIGHT_ZONE_NAME_COUNT) {
+            cJSON_AddStringToObject(zone, "name", LIGHT_ZONE_NAME_TABLE[state->lighting[i].name_id]);
         } else {
             cJSON_AddNullToObject(zone, "name");
         }
-        if (state.lighting[i].multicolor_valid) {
-            cJSON_AddBoolToObject(zone, "multicolor", state.lighting[i].multicolor);
+        if (state->lighting[i].multicolor_valid) {
+            cJSON_AddBoolToObject(zone, "multicolor", state->lighting[i].multicolor);
         } else {
             cJSON_AddNullToObject(zone, "multicolor");
         }
         cJSON_AddStringToObject(zone, "state",  state_name);
         cJSON_AddStringToObject(zone, "color",  color_name);
-        cJSON_AddBoolToObject(zone,   "active", state.lighting[i].active);
+        cJSON_AddBoolToObject(zone,   "active", state->lighting[i].active);
         cJSON_AddItemToArray(lighting, zone);
     }
     cJSON_AddItemToObject(root, "lighting", lighting);
 
     // Multicolor light type (register 0xF0, slot 0x01)
-    if (state.multicolor_light_type_valid) {
+    if (state->multicolor_light_type_valid) {
         char type_buf[16];
         cJSON_AddStringToObject(root, "multicolor_light_type",
-                                multicolor_light_type_name(state.multicolor_light_type, type_buf, sizeof(type_buf)));
+                                multicolor_light_type_name(state->multicolor_light_type, type_buf, sizeof(type_buf)));
     } else {
         cJSON_AddNullToObject(root, "multicolor_light_type");
     }
 
     // Valves
     cJSON *valves = cJSON_CreateArray();
-    for (int i = 0; i < state.num_valve_slots && i < MAX_VALVE_SLOTS; i++) {
-        if (!state.valves[i].configured) continue;
+    for (int i = 0; i < state->num_valve_slots && i < MAX_VALVE_SLOTS; i++) {
+        if (!state->valves[i].configured) continue;
 
         // Look up label from register_labels (reg_id 0xD0 = valve 1, 0xD1 = valve 2, ...)
         uint8_t reg_id = 0xD0 + i;
         const char *label = NULL;
         for (int j = 0; j < MAX_REGISTER_LABELS; j++) {
-            if (state.register_labels[j].valid &&
-                state.register_labels[j].reg_id == reg_id) {
-                label = state.register_labels[j].label;
+            if (state->register_labels[j].valid &&
+                state->register_labels[j].reg_id == reg_id) {
+                label = state->register_labels[j].label;
                 break;
             }
         }
@@ -1062,12 +1070,12 @@ static esp_err_t status_get_handler(httpd_req_t *req)
             label = fallback;
         }
 
-        const char *state_name = off_auto_on_name(state.valves[i].state);
+        const char *state_name = off_auto_on_name(state->valves[i].state);
         cJSON *valve = cJSON_CreateObject();
         cJSON_AddNumberToObject(valve, "id",     i + 1);
         cJSON_AddStringToObject(valve, "name",   label);
         cJSON_AddStringToObject(valve, "state",  state_name);
-        cJSON_AddBoolToObject(valve,   "active", state.valves[i].active);
+        cJSON_AddBoolToObject(valve,   "active", state->valves[i].active);
         cJSON_AddItemToArray(valves, valve);
     }
     cJSON_AddItemToObject(root, "valves", valves);
@@ -1075,7 +1083,7 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     // Favourites
     cJSON *favourites = cJSON_CreateArray();
     for (int i = 0; i < MAX_FAVOURITES; i++) {
-        const favourite_t *fav = &state.favourites[i];
+        const favourite_t *fav = &state->favourites[i];
         if (!fav->enabled_valid || !fav->enabled) continue;
         cJSON *f = cJSON_CreateObject();
         cJSON_AddNumberToObject(f, "index", i);
@@ -1086,58 +1094,58 @@ static esp_err_t status_get_handler(httpd_req_t *req)
 
     // Chlorinator
     cJSON *chlorinator = cJSON_CreateObject();
-    if (state.ph_setpoint_valid) {
-        cJSON_AddNumberToObject(chlorinator, "ph_setpoint", state.ph_setpoint / (double)CHLOR_PH_SCALE);
+    if (state->ph_setpoint_valid) {
+        cJSON_AddNumberToObject(chlorinator, "ph_setpoint", state->ph_setpoint / (double)CHLOR_PH_SCALE);
     } else {
         cJSON_AddNullToObject(chlorinator, "ph_setpoint");
     }
-    if (state.ph_valid) {
-        cJSON_AddNumberToObject(chlorinator, "ph_reading", state.ph_reading / (double)CHLOR_PH_SCALE);
+    if (state->ph_valid) {
+        cJSON_AddNumberToObject(chlorinator, "ph_reading", state->ph_reading / (double)CHLOR_PH_SCALE);
     } else {
         cJSON_AddNullToObject(chlorinator, "ph_reading");
     }
-    if (state.orp_setpoint_valid) {
-        cJSON_AddNumberToObject(chlorinator, "orp_setpoint", state.orp_setpoint);
+    if (state->orp_setpoint_valid) {
+        cJSON_AddNumberToObject(chlorinator, "orp_setpoint", state->orp_setpoint);
     } else {
         cJSON_AddNullToObject(chlorinator, "orp_setpoint");
     }
-    if (state.orp_valid) {
-        cJSON_AddNumberToObject(chlorinator, "orp_reading", state.orp_reading);
+    if (state->orp_valid) {
+        cJSON_AddNumberToObject(chlorinator, "orp_reading", state->orp_reading);
     } else {
         cJSON_AddNullToObject(chlorinator, "orp_reading");
     }
-    if (state.chlor_output_level_valid) {
-        cJSON_AddNumberToObject(chlorinator, "chlor_output_level", state.chlor_output_level);
+    if (state->chlor_output_level_valid) {
+        cJSON_AddNumberToObject(chlorinator, "chlor_output_level", state->chlor_output_level);
     } else {
         cJSON_AddNullToObject(chlorinator, "chlor_output_level");
     }
     // Chlorinator statistics, under the same keys as the MQTT chlorinator state
     for (int i = 0; i < CHLOR_STAT_COUNT; i++) {
         const char *key = mqtt_chlor_stat_key((chlor_stat_t)i);
-        if (!state.chlor_stats_valid[i]) {
+        if (!state->chlor_stats_valid[i]) {
             cJSON_AddNullToObject(chlorinator, key);
         } else if (chlor_stat_is_ph((chlor_stat_t)i)) {
-            cJSON_AddNumberToObject(chlorinator, key, state.chlor_stats[i] / (double)CHLOR_PH_SCALE);
+            cJSON_AddNumberToObject(chlorinator, key, state->chlor_stats[i] / (double)CHLOR_PH_SCALE);
         } else {
-            cJSON_AddNumberToObject(chlorinator, key, state.chlor_stats[i]);
+            cJSON_AddNumberToObject(chlorinator, key, state->chlor_stats[i]);
         }
     }
     cJSON_AddItemToObject(root, "chlorinator", chlorinator);
 
     // Internet Gateway
     cJSON *gateway = cJSON_CreateObject();
-    if (state.serial_number_valid) {
-        cJSON_AddNumberToObject(gateway, "serial_number", (double)state.serial_number);
+    if (state->serial_number_valid) {
+        cJSON_AddNumberToObject(gateway, "serial_number", (double)state->serial_number);
     } else {
         cJSON_AddNullToObject(gateway, "serial_number");
     }
-    add_fw_version(gateway, "firmware_version", find_seen_device(&state, ADDR_INTERNET_GATEWAY));
+    add_fw_version(gateway, "firmware_version", find_seen_device(state, ADDR_INTERNET_GATEWAY));
     static const char *const GATEWAY_IFACE_KEYS[MAX_GATEWAY_IFACES] = {
         [GATEWAY_IFACE_WIRED] = "wired",
         [GATEWAY_IFACE_WIFI]  = "wifi",
     };
     for (int i = 0; i < MAX_GATEWAY_IFACES; i++) {
-        const gateway_iface_t *gw = &state.gateway_ifaces[i];
+        const gateway_iface_t *gw = &state->gateway_ifaces[i];
         if (gw->valid) {
             char ip_str[16];
             snprintf(ip_str, sizeof(ip_str), "%d.%d.%d.%d",
@@ -1153,10 +1161,10 @@ static esp_err_t status_get_handler(httpd_req_t *req)
             cJSON_AddNullToObject(gateway, GATEWAY_IFACE_KEYS[i]);
         }
     }
-    if (state.gateway_comms_status_valid) {
-        cJSON_AddNumberToObject(gateway, "comms_status", state.gateway_comms_status);
+    if (state->gateway_comms_status_valid) {
+        cJSON_AddNumberToObject(gateway, "comms_status", state->gateway_comms_status);
         cJSON_AddStringToObject(gateway, "comms_status_text",
-                                get_gateway_comms_status_text(state.gateway_comms_status));
+                                get_gateway_comms_status_text(state->gateway_comms_status));
     } else {
         cJSON_AddNullToObject(gateway, "comms_status");
         cJSON_AddNullToObject(gateway, "comms_status_text");
@@ -1165,14 +1173,14 @@ static esp_err_t status_get_handler(httpd_req_t *req)
 
     // Touchscreen
     cJSON *touchscreen = cJSON_CreateObject();
-    add_fw_version(touchscreen, "version", find_seen_device(&state, ADDR_TOUCHSCREEN));
-    cJSON_AddNumberToObject(touchscreen, "num_channels", state.num_channels);
+    add_fw_version(touchscreen, "version", find_seen_device(state, ADDR_TOUCHSCREEN));
+    cJSON_AddNumberToObject(touchscreen, "num_channels", state->num_channels);
     cJSON_AddItemToObject(root, "touchscreen", touchscreen);
 
     // Timers (only non-empty entries)
     cJSON *timers = cJSON_CreateArray();
     for (int i = 0; i < MAX_TIMERS; i++) {
-        timer_state_t *t = &state.timers[i];
+        timer_state_t *t = &state->timers[i];
         if (!t->valid) continue;
         if (t->days == 0 && t->start_hour == 0 && t->start_minute == 0 &&
             t->stop_hour == 0 && t->stop_minute == 0) continue;
@@ -1199,13 +1207,13 @@ static esp_err_t status_get_handler(httpd_req_t *req)
 
     // Pump
     cJSON *pump = cJSON_CreateObject();
-    if (state.pump_speed_valid) {
-        cJSON_AddNumberToObject(pump, "speed_rpm", state.pump_speed);
+    if (state->pump_speed_valid) {
+        cJSON_AddNumberToObject(pump, "speed_rpm", state->pump_speed);
     } else {
         cJSON_AddNullToObject(pump, "speed_rpm");
     }
-    if (state.pump_power_watts_valid) {
-        cJSON_AddNumberToObject(pump, "power_watts", state.pump_power_watts);
+    if (state->pump_power_watts_valid) {
+        cJSON_AddNumberToObject(pump, "power_watts", state->pump_power_watts);
     } else {
         cJSON_AddNullToObject(pump, "power_watts");
     }
@@ -1226,7 +1234,7 @@ static esp_err_t status_get_handler(httpd_req_t *req)
 
     // Timestamps
     uint64_t current_tick_ms = (uint64_t)xTaskGetTickCount() * portTICK_PERIOD_MS;
-    cJSON_AddNumberToObject(root, "last_update_ms", (double)state.last_update_ms);
+    cJSON_AddNumberToObject(root, "last_update_ms", (double)state->last_update_ms);
     cJSON_AddNumberToObject(root, "current_ms",     (double)current_tick_ms);
 
     time_t now = time(NULL);
@@ -1240,10 +1248,10 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     cJSON_AddStringToObject(root, "current_time", time_str);
 
     char age_str[32];
-    if (state.last_update_ms == 0) {
+    if (state->last_update_ms == 0) {
         snprintf(age_str, sizeof(age_str), "Never");
     } else {
-        uint32_t elapsed_sec = (uint32_t)((current_tick_ms - state.last_update_ms) / 1000);
+        uint32_t elapsed_sec = (uint32_t)((current_tick_ms - state->last_update_ms) / 1000);
         if (elapsed_sec < 60) {
             snprintf(age_str, sizeof(age_str), "%lus ago", (unsigned long)elapsed_sec);
         } else if (elapsed_sec < 3600) {
@@ -1255,6 +1263,8 @@ static esp_err_t status_get_handler(httpd_req_t *req)
         }
     }
     cJSON_AddStringToObject(root, "time_since_last_update", age_str);
+
+    free(state);
 
     char *json_resp = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);

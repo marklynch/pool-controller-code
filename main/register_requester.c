@@ -348,5 +348,8 @@ void register_requester_start(pool_state_t *pool_state, SemaphoreHandle_t state_
         ESP_LOGE(TAG, "Failed to create request queue");
         return;
     }
-    xTaskCreate(register_requester_task, "reg_req", 4096, NULL, 2, NULL);
+    if (xTaskCreate(register_requester_task, "reg_req", REGISTER_REQUESTER_TASK_STACK, NULL,
+                    REGISTER_REQUESTER_TASK_PRIORITY, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to start register requester task");
+    }
 }

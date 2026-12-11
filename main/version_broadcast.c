@@ -46,7 +46,8 @@ static void version_broadcast_task(void *arg)
 
 void version_broadcast_start(void)
 {
-    // The stack needs room for bus_send_bytes' hex log buffer plus the
-    // logging path (vprintf and the TCP log-forward hook)
-    xTaskCreate(version_broadcast_task, "ver_bcast", 3072, NULL, 2, NULL);
+    if (xTaskCreate(version_broadcast_task, "ver_bcast", VERSION_BROADCAST_TASK_STACK, NULL,
+                    VERSION_BROADCAST_TASK_PRIORITY, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to start version broadcast task");
+    }
 }

@@ -60,7 +60,7 @@ esp_err_t led_init(void)
         return ESP_ERR_NO_MEM;
     }
 
-    if (xTaskCreate(led_flash_task, "led_flash", 2048, NULL, 2, NULL) != pdPASS) {
+    if (xTaskCreate(led_flash_task, "led_flash", LED_FLASH_TASK_STACK, NULL, LED_FLASH_TASK_PRIORITY, NULL) != pdPASS) {
         ESP_LOGE(TAG, "Failed to create LED flash task");
         return ESP_ERR_NO_MEM;
     }

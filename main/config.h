@@ -184,6 +184,26 @@
 #define TCP_KEEPALIVE_COUNT            3       // Failed probes before dropping the connection
 
 // ======================================================
+// Background Tasks
+// ======================================================
+
+// Stack sizes and priorities of the tasks that have no section of their own
+// above. A stack must hold the logging path too (vprintf plus the TCP
+// log-forward hook's 256-byte buffer) wherever the task logs.
+#define CHANNEL_ENERGY_TASK_STACK        4096  // Reads only the per-channel and pump watts under the lock, then prints and publishes a number
+#define CHANNEL_ENERGY_TASK_PRIORITY     1     // Lowest: it integrates over the time that actually elapsed, so being delayed costs nothing
+#define DIAGNOSTICS_TASK_STACK           4096  // The logging path plus cJSON and an MQTT publish (heap log + HA diagnostic sensors)
+#define DIAGNOSTICS_TASK_PRIORITY        1     // Never time-critical
+#define REGISTER_REQUESTER_TASK_STACK    4096
+#define REGISTER_REQUESTER_TASK_PRIORITY 2
+#define VERSION_BROADCAST_TASK_STACK     3072  // bus_send_bytes' hex log buffer plus the logging path
+#define VERSION_BROADCAST_TASK_PRIORITY  2
+#define LED_FLASH_TASK_STACK             2048
+#define LED_FLASH_TASK_PRIORITY          2
+#define HA_RESET_TASK_STACK              4096
+#define HA_RESET_TASK_PRIORITY           5
+
+// ======================================================
 // Buffer Sizes
 // ======================================================
 
@@ -202,10 +222,6 @@
 // General Timeouts
 #define MUTEX_TIMEOUT_MS               100     // Timeout for acquiring mutexes
 #define TASK_DELAY_MS                  1000    // Standard task delay
-
-// Device diagnostics (heap log + HA diagnostic sensors)
-#define DIAGNOSTICS_TASK_STACK         4096    // The logging path plus cJSON and an MQTT publish
-#define DIAGNOSTICS_TASK_PRIORITY      1       // Never time-critical
 
 // OTA Update
 #define OTA_REBOOT_DELAY_MS            2000    // Delay before reboot after OTA
@@ -239,6 +255,8 @@
                                                 // needed for both the Location header (RX)
                                                 // and the redirected request line (TX)
 #define FW_UPDATE_TASK_STACK           8192     // Stack for the check/install task (TLS is heavy)
+#define FW_UPDATE_CHECK_TASK_PRIORITY  3
+#define FW_UPDATE_INSTALL_TASK_PRIORITY 4
 
 // Number of most-recent releases to track (latest + 4 prior), so the web UI
 // can offer installing/rolling back to a specific version.
