@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 ### Changed
+- Changed a batch of small internal cleanups: removed the TCP bridge's unused stop code and an unused buffer size, made the shared name tables read-only (moving them from RAM to flash), declared the light color table once, used the configured device name in Home Assistant discovery, relabelled CMD `0x3A` as Register Write / Control, and fixed stale comments
 ### Fixed
+- Fixed hex frames sent from the Debug log page or the TCP bridge being cut off without a word past 256 bytes, and a `+` sign being accepted as part of a hex byte: both are now rejected with an error
 ### Removed
 ### Deprecated
 ### Security

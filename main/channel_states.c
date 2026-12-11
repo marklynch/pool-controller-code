@@ -18,7 +18,7 @@
 #include <strings.h>
 #include "pool_state.h"
 
-const char *CHANNEL_STATE_NAMES[] = {
+const char *const CHANNEL_STATE_NAMES[] = {
     "Off",      // 0
     "Auto",     // 1
     "On",       // 2

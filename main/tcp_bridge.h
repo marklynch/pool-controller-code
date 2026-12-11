@@ -18,9 +18,8 @@ typedef int (*tcp_bridge_uart_read_fn)(uint8_t *buffer, size_t max_len, uint32_t
 // Returns number of bytes sent, or -1 on error
 typedef int (*tcp_bridge_uart_write_fn)(const char *hex_string);
 
-// Called when a message is received from UART for decoding/logging
-// Returns true if message was decoded (suppress raw hex output)
-typedef bool (*tcp_bridge_decode_fn)(const uint8_t *data, int len);
+// Called with each complete frame read from the bus, for decoding/logging
+typedef void (*tcp_bridge_decode_fn)(const uint8_t *data, int len);
 
 // Called when the RX LED should flash
 typedef void (*tcp_bridge_led_flash_fn)(void);
@@ -76,12 +75,5 @@ void tcp_bridge_set_enabled(bool enabled);
  * @return ESP_OK on success, error code otherwise
  */
 esp_err_t tcp_bridge_start(const tcp_bridge_config_t *config);
-
-/**
- * Stop the TCP bridge server
- *
- * @return ESP_OK on success, error code otherwise
- */
-esp_err_t tcp_bridge_stop(void);
 
 #endif // TCP_BRIDGE_H

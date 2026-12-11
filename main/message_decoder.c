@@ -51,6 +51,12 @@ static inline void record_undocumented(const uint8_t *data, int len)
     unknown_buffer_record(data, len, UNKNOWN_REASON_UNDOCUMENTED_PAYLOAD);
 }
 
+// Milliseconds since boot, from the tick count (wraps with it)
+static inline uint32_t now_ms(void)
+{
+    return xTaskGetTickCount() * portTICK_PERIOD_MS;
+}
+
 // Source address of a frame (bytes 1-2, big-endian), e.g. 0x0050.
 static inline uint16_t frame_src(const uint8_t *data)
 {
@@ -130,24 +136,26 @@ static const int GAS_HEATER_BITMASK_FUNCTIONAL_STATUS =         0x1F;
  * @param type_code Channel type code (0x00-0x12, 0xFD, 0xFE)
  * @return Channel type name, or "Unknown" if not found
  */
-const char* get_channel_type_name(channel_type_t type_code) {
+// Name of a documented channel type (see PROTOCOL.md 0x0B "Channel Types"),
+// or NULL for any other code
+static const char *find_channel_type_name(channel_type_t type_code) {
     for (int i = 0; i < CHANNEL_TYPE_TABLE_SIZE; i++) {
         if (CHANNEL_TYPE_TABLE[i].code == type_code) {
             return CHANNEL_TYPE_TABLE[i].name;
         }
     }
-    return "Unknown";
+    return NULL;
 }
 
-// True if type_code is one of the documented channel types (see PROTOCOL.md
-// 0x0B "Channel Types"). Used to flag undocumented type codes for research.
+const char* get_channel_type_name(channel_type_t type_code) {
+    const char *name = find_channel_type_name(type_code);
+    return name ? name : "Unknown";
+}
+
+// True if type_code is one of the documented channel types. Used to flag
+// undocumented type codes for research.
 static bool channel_type_is_known(channel_type_t type_code) {
-    for (int i = 0; i < CHANNEL_TYPE_TABLE_SIZE; i++) {
-        if (CHANNEL_TYPE_TABLE[i].code == type_code) {
-            return true;
-        }
-    }
-    return false;
+    return find_channel_type_name(type_code) != NULL;
 }
 
 
@@ -186,7 +194,7 @@ const uint8_t* multicolor_light_color_codes(uint8_t light_type, int *count) {
 }
 
 // Lighting zone preset name lookup table
-const char *LIGHT_ZONE_NAME_TABLE[] = {
+const char *const LIGHT_ZONE_NAME_TABLE[] = {
     "Pool",         // 0x00
     "Spa",          // 0x01
     "Pool & Spa",   // 0x02
@@ -196,7 +204,7 @@ const char *LIGHT_ZONE_NAME_TABLE[] = {
 };
 
 // Gas heater status names (indexed by gas_heater_status_t)
-const char *HEATER_STATUS_NAMES[] = {
+const char *const HEATER_STATUS_NAMES[] = {
     "Off",              // HEATER_OFF
     "No Flow",          // HEATER_ON_NO_FLOW
     "Igniting",         // HEATER_IGNITING
@@ -207,14 +215,14 @@ const char *HEATER_STATUS_NAMES[] = {
 };
 
 // Gas heater burner state names (indexed by gas_heater_burner_state_t)
-const char *BURNER_STATE_NAMES[] = {
+const char *const BURNER_STATE_NAMES[] = {
     "Off",      // BURNER_OFF
     "Igniting", // BURNER_IGNITING
     "Alight",   // BURNER_ALIGHT
 };
 
 // Day of week names
-const char *DAY_OF_WEEK_NAMES[] = {
+static const char *const DAY_OF_WEEK_NAMES[] = {
     "Monday",       // 0
     "Tuesday",      // 1
     "Wednesday",    // 2
@@ -459,7 +467,7 @@ static bool state_lock(message_decoder_context_t *ctx, const char *what)
 static void state_unlock(message_decoder_context_t *ctx, bool touched)
 {
     if (touched) {
-        ctx->pool_state->last_update_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+        ctx->pool_state->last_update_ms = now_ms();
     }
     xSemaphoreGive(ctx->state_mutex);
 }
@@ -476,14 +484,14 @@ static void state_unlock(message_decoder_context_t *ctx, bool touched)
 static void expire_chlor_readings(message_decoder_context_t *ctx)
 {
     pool_state_t *state = ctx->pool_state;
-    uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    uint32_t now = now_ms();
     bool cleared = false;
     if (!state_lock(ctx, "chlorinator reading expiry")) return;
-    if (state->ph_valid && now_ms - state->ph_reading_ms >= CHLOR_READING_STALE_MS) {
+    if (state->ph_valid && now - state->ph_reading_ms >= CHLOR_READING_STALE_MS) {
         state->ph_valid = false;
         cleared = true;
     }
-    if (state->orp_valid && now_ms - state->orp_reading_ms >= CHLOR_READING_STALE_MS) {
+    if (state->orp_valid && now - state->orp_reading_ms >= CHLOR_READING_STALE_MS) {
         state->orp_valid = false;
         cleared = true;
     }
@@ -511,12 +519,12 @@ static void expire_chlor_readings(message_decoder_context_t *ctx)
 static void expire_pump_readings(message_decoder_context_t *ctx)
 {
     pool_state_t *state = ctx->pool_state;
-    uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    uint32_t now = now_ms();
     bool cleared = false;
     if (!state_lock(ctx, "pump reading expiry")) return;
     if (state->pump_telemetry_seen &&
         (state->pump_speed != 0 || state->pump_power_watts != 0) &&
-        now_ms - state->pump_reading_ms >= PUMP_READING_STALE_MS) {
+        now - state->pump_reading_ms >= PUMP_READING_STALE_MS) {
         state->pump_speed = 0;
         state->pump_power_watts = 0;
         cleared = true;
@@ -544,12 +552,12 @@ static void expire_pump_readings(message_decoder_context_t *ctx)
 static void expire_backwash(message_decoder_context_t *ctx)
 {
     pool_state_t *state = ctx->pool_state;
-    uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    uint32_t now = now_ms();
     bool cleared = false;
     uint32_t silent_ms = 0;
     if (!state_lock(ctx, "backwash expiry")) return;
     if (state->backwash_active) {
-        silent_ms = now_ms - state->backwash_last_ms;
+        silent_ms = now - state->backwash_last_ms;
         if (silent_ms >= BACKWASH_TIMEOUT_MS) {
             state->backwash_active = false;
             cleared = true;
@@ -2643,7 +2651,7 @@ static bool handle_chlor_ph_reading(
     if (!state_lock(ctx, "pH reading")) return true;
     ctx->pool_state->ph_reading = value;
     ctx->pool_state->ph_valid = true;
-    ctx->pool_state->ph_reading_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    ctx->pool_state->ph_reading_ms = now_ms();
     state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
@@ -2673,7 +2681,7 @@ static bool handle_chlor_orp_reading(
     if (!state_lock(ctx, "ORP reading")) return true;
     ctx->pool_state->orp_reading = value;
     ctx->pool_state->orp_valid = true;
-    ctx->pool_state->orp_reading_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    ctx->pool_state->orp_reading_ms = now_ms();
     state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
@@ -4167,7 +4175,7 @@ static bool handle_pump_speed(
     ctx->pool_state->pump_speed_valid = true;
     bool first_pump_telemetry = !ctx->pool_state->pump_telemetry_seen;
     ctx->pool_state->pump_telemetry_seen = true;
-    ctx->pool_state->pump_reading_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    ctx->pool_state->pump_reading_ms = now_ms();
 
     if (has_power) {
         ctx->pool_state->pump_power_watts = power_watts;
@@ -4283,7 +4291,7 @@ static bool handle_vx11s_backwash(
     if (!state_lock(ctx, "backwash state")) return true;
     ctx->pool_state->backwash_active = active;
     ctx->pool_state->backwash_valid = true;
-    ctx->pool_state->backwash_last_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    ctx->pool_state->backwash_last_ms = now_ms();
     state_unlock(ctx, true);
 
     if (ctx->enable_mqtt) {
@@ -4842,7 +4850,7 @@ static const cmd_entry_t CMD_TABLE[256] = {
     [0x37] = {"Gateway Info",                    handle_gateway_info},
     [0x38] = {"Register Response",               handle_register_data},
     [0x39] = {"Register Request",                handle_register_read_request},
-    [0x3A] = {"Light Zone Control Cmd",          handle_register_write_request},
+    [0x3A] = {"Register Write / Control",        handle_register_write_request},
     [0x3B] = {"Pump Speed Telemetry",            handle_pump_speed},
     [0x3C] = {"Light Resync Cmd",                handle_light_resync},
     [0x41] = {"Heater Target State",             handle_heater_target_state},

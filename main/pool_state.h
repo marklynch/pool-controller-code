@@ -20,7 +20,7 @@
 #define CHANNEL_STATE_HIGH   5
 #define CHANNEL_STATE_COUNT  6
 #define OFF_AUTO_ON_COUNT    3
-extern const char *CHANNEL_STATE_NAMES[];
+extern const char *const CHANNEL_STATE_NAMES[];
 
 // Name of a channel state code (0-5), or "Unknown"
 const char *channel_state_name(uint8_t state);
@@ -34,19 +34,19 @@ int channel_state_parse(const char *payload, int payload_len, int count);
 
 // Lighting colors
 #define LIGHTING_COLOR_COUNT 51
-extern const char *LIGHTING_COLOR_NAMES[];
+extern const char *const LIGHTING_COLOR_NAMES[];
 
 // Lighting zone preset names
 #define LIGHT_ZONE_NAME_COUNT 6
-extern const char *LIGHT_ZONE_NAME_TABLE[];
+extern const char *const LIGHT_ZONE_NAME_TABLE[];
 
 // Gas heater status names (indexed by gas_heater_status_t)
 #define HEATER_STATUS_NAME_COUNT 7
-extern const char *HEATER_STATUS_NAMES[];
+extern const char *const HEATER_STATUS_NAMES[];
 
 // Gas heater burner state names (indexed by gas_heater_burner_state_t)
 #define BURNER_STATE_NAME_COUNT 3
-extern const char *BURNER_STATE_NAMES[];
+extern const char *const BURNER_STATE_NAMES[];
 
 // Channel type codes (PROTOCOL.md 0x0B "Channel Types")
 typedef enum {
@@ -204,8 +204,6 @@ typedef struct {
                                 // 0x00 (not connected) from a genuine 0°C
 } seen_device_t;
 
-// Operating mode values (CMD 0x14 status broadcast and register 0x65; note
-// CMD 0x2A uses inverted Pool/Spa values)
 // Viron Chlorinator statistics (registers 0xE0-0xE6, slot 0x0B), in register
 // order; index = register - REG_ID_CHLOR_CELL_RUNNING_TIME
 typedef enum {
@@ -225,10 +223,10 @@ static inline bool chlor_stat_is_ph(chlor_stat_t stat)
     return stat == CHLOR_STAT_LOWEST_PH || stat == CHLOR_STAT_HIGHEST_PH;
 }
 
+// Operating mode values (CMD 0x14 status broadcast and register 0x65; note
+// CMD 0x2A uses inverted Pool/Spa values)
 #define MODE_SPA   0x00
 #define MODE_POOL  0x01
-
-// Favourite slot (indices 0–7: Pool, Spa, Fav1–Fav6)
 
 // Favourite values (shared by CMD 0x2A commands and active_favourite).
 // Pool/Spa are built-ins at values 0x00/0x01; user favourites are 0x02-0x07.

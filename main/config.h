@@ -1,7 +1,7 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
-#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#include <sys/param.h>  // MIN()
 
 // ======================================================
 // Network Configuration
@@ -15,8 +15,9 @@
 #define MDNS_BRIDGE_PROTO              "_tcp"
 
 // Device Identity (used in MQTT discovery)
-#define DEVICE_NAME                    "Pool Controller"
+#define DEVICE_NAME                    "Pool Controller"       // Followed by the MAC suffix
 #define DEVICE_MODEL                   "ESP32-C6 Bridge"
+#define DEVICE_HW_VERSION              "ESP32-C6"
 #define DEVICE_MANUFACTURER            "Mark Lynch"
 
 // HTTP Server
@@ -192,7 +193,6 @@
 // HTTP Response Buffers
 #define HTTP_PROVISION_BUFFER_SIZE     512     // Buffer for provisioning requests (SSID 32 + password 63 + JSON overhead)
 #define HTTP_MQTT_CONFIG_BUFFER_SIZE   512     // Buffer for MQTT config requests
-#define HTTP_WIFI_SCAN_BUFFER_SIZE     4096    // Buffer for WiFi scan results JSON
 #define HTTP_OTA_BUFFER_SIZE           4096    // Buffer for OTA firmware chunks
 
 // ======================================================

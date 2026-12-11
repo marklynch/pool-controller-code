@@ -95,13 +95,13 @@ static cJSON *build_device_cjson(const char *device_id, const char *mac_suffix)
     cJSON_AddItemToObject(device, "connections", connections);
 
     char name_buf[48];
-    snprintf(name_buf, sizeof(name_buf), "Pool Controller %s", mac_suffix);
+    snprintf(name_buf, sizeof(name_buf), DEVICE_NAME " %s", mac_suffix);
     cJSON_AddStringToObject(device, "name", name_buf);
     cJSON_AddStringToObject(device, "model", DEVICE_MODEL);
     cJSON_AddStringToObject(device, "manufacturer", DEVICE_MANUFACTURER);
     cJSON_AddStringToObject(device, "serial_number", serial);
     cJSON_AddStringToObject(device, "sw_version", app->version);
-    cJSON_AddStringToObject(device, "hw_version", "ESP32-C6");
+    cJSON_AddStringToObject(device, "hw_version", DEVICE_HW_VERSION);
 
     char config_url[128];
     snprintf(config_url, sizeof(config_url), "http://%s.local", hostname);

@@ -59,9 +59,9 @@ static message_decoder_context_t s_decoder_context = {
 // TCP bridge callback wrappers
 // ======================================================
 
-static bool decode_wrapper(const uint8_t *data, int len)
+static void decode_wrapper(const uint8_t *data, int len)
 {
-    return decode_message(data, len, &s_decoder_context);
+    decode_message(data, len, &s_decoder_context);
 }
 
 static void resync_wrapper(framing_result_t result, const uint8_t *data, int len)
