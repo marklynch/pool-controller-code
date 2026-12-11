@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "config.h"
+#include "device_address.h"
 
 #define FRAMING_START_BYTE             0x02  // First byte of every frame
 #define FRAMING_END_BYTE               0x03  // Last byte of every frame
@@ -13,12 +14,6 @@
 #define FRAMING_MIN_DATA_LEN           12    // A frame with data: header + data checksum + END, plus payload
 #define FRAMING_TYPE_WITH_DATA         0x80  // Frame type byte 5 of a frame with data (byte 6 is always 0x00)
 #define FRAMING_TYPE_NO_DATA           0x00  // Frame type byte 5 of a frame with no data
-
-
-// This firmware's own bus address ("Pool Controller ESP32"), the source of
-// every frame framing_build() makes
-#define SELF_DEVICE_ID_HI 0xAC
-#define SELF_DEVICE_ID_LO 0x1D
 
 typedef enum {
     FRAMING_NEED_MORE_DATA,        // incomplete, wait for more bytes
@@ -87,7 +82,7 @@ framing_packet_type_t framing_classify_packet(uint8_t frame_type_hi, uint8_t fra
 int framing_format_hex(const uint8_t *frame, int len, char *out, size_t out_size);
 
 /**
- * Build a frame from this firmware (SELF_DEVICE_ID) to `dst` in `out`,
+ * Build a frame from this firmware (ADDR_SELF) to `dst` in `out`,
  * filling in LEN and both checksums. A NULL `payload` builds a frame with no
  * data (frame type 00 00, 11 bytes, `n` ignored); otherwise a frame with data
  * carrying the `n` payload bytes. Returns the frame length, or -1 if the frame

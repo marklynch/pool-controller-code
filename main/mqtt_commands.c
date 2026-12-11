@@ -55,7 +55,7 @@ static void handle_channel_command(int channel_id, const char *payload, int payl
     const uint8_t data[] = {channel_idx};
 
     ESP_LOGI(TAG, "Toggling channel %d", channel_id);
-    send_command(0xFFFF, 0x10, data, sizeof(data));
+    send_command(ADDR_BROADCAST, 0x10, data, sizeof(data));
 }
 
 // Set a channel directly to a named state via CMD 0x0F, rather than stepping
@@ -82,7 +82,7 @@ static void handle_channel_mode_command(int channel_id, const char *payload, int
     const uint8_t data[] = {(uint8_t)channel_id, (uint8_t)state};
 
     ESP_LOGI(TAG, "Setting channel %d to %s (0x%02X)", channel_id, CHANNEL_STATE_NAMES[state], state);
-    send_command(0x0050, 0x0F, data, sizeof(data));
+    send_command(ADDR_TOUCHSCREEN, 0x0F, data, sizeof(data));
 }
 
 // Parse a wattage payload (a plain decimal integer, as HA's number entity
@@ -176,7 +176,7 @@ static void handle_light_command(int zone, const char *payload, int payload_len)
     const uint8_t data[] = {reg_id, 0x01, state};
 
     ESP_LOGI(TAG, "Sending light zone %d %s command", zone, off_auto_on_name(state));
-    send_command(0xFFFF, FRAMING_CMD_REGISTER_WRITE, data, sizeof(data));
+    send_command(ADDR_BROADCAST, FRAMING_CMD_REGISTER_WRITE, data, sizeof(data));
 }
 
 static void handle_light_color_command(int zone, const char *payload, int payload_len)
@@ -205,7 +205,7 @@ static void handle_light_color_command(int zone, const char *payload, int payloa
 
     ESP_LOGI(TAG, "Sending light zone %d color %s (0x%02X) command", zone,
              LIGHTING_COLOR_NAMES[color], color);
-    send_command(0xFFFF, FRAMING_CMD_REGISTER_WRITE, data, sizeof(data));
+    send_command(ADDR_BROADCAST, FRAMING_CMD_REGISTER_WRITE, data, sizeof(data));
 }
 
 static void handle_light_resync_command(int zone, const char *payload, int payload_len)
@@ -216,7 +216,7 @@ static void handle_light_resync_command(int zone, const char *payload, int paylo
     const uint8_t data[] = {zone_idx};
 
     ESP_LOGI(TAG, "Sending light zone %d resync command", zone);
-    send_command(0xFFFF, 0x3C, data, sizeof(data));
+    send_command(ADDR_BROADCAST, 0x3C, data, sizeof(data));
 }
 
 // ======================================================
@@ -250,7 +250,7 @@ static void handle_heater_command(int index, const char *payload, int payload_le
     const uint8_t data[] = {reg, 0x00, state};
 
     ESP_LOGI(TAG, "Sending heater %d %s command", index + 1, state ? "ON" : "OFF");
-    send_command(0xFFFF, FRAMING_CMD_REGISTER_WRITE, data, sizeof(data));
+    send_command(ADDR_BROADCAST, FRAMING_CMD_REGISTER_WRITE, data, sizeof(data));
 }
 
 // ======================================================
@@ -311,7 +311,7 @@ static void handle_favourite_command(int index, const char *payload, int payload
     const uint8_t data[] = {value};
 
     ESP_LOGI(TAG, "Sending favourite command 0x%02X", value);
-    send_command(0x0050, 0x2A, data, sizeof(data));
+    send_command(ADDR_TOUCHSCREEN, 0x2A, data, sizeof(data));
 }
 
 // ======================================================
@@ -354,7 +354,7 @@ static void handle_mode_command(int index, const char *payload, int payload_len)
     // CMD 0x15 Mode Toggle broadcast, in the form with no data that the
     // Connect 8/10's Pool/Spa button sends
     ESP_LOGI(TAG, "Sending mode toggle, to switch to %s", mode_value == MODE_POOL ? "Pool" : "Spa");
-    send_command(0xFFFF, 0x15, NULL, 0);
+    send_command(ADDR_BROADCAST, 0x15, NULL, 0);
 }
 
 // ======================================================
@@ -395,7 +395,7 @@ static void handle_temperature_command(bool is_pool, const char *payload, int pa
     const uint8_t data[] = {target, temp_byte, temp_byte};
 
     ESP_LOGI(TAG, "Setting %s setpoint to %" PRId32 "°C", is_pool ? "pool" : "spa", temp_c);
-    send_command(0xFFFF, 0x19, data, sizeof(data));
+    send_command(ADDR_BROADCAST, 0x19, data, sizeof(data));
 
     // Read the setpoint back: on many installs nothing else republishes it, so
     // this is what carries the new value through to Home Assistant.
@@ -444,7 +444,7 @@ static void handle_heater_setpoint_command(int index, bool is_pool,
     const uint8_t data[] = {reg, slot, val};
 
     ESP_LOGI(TAG, "Setting Heater 2 %s setpoint to %ld°C", is_pool ? "pool" : "spa", temp_parsed);
-    send_command(0xFFFF, FRAMING_CMD_REGISTER_WRITE, data, sizeof(data));
+    send_command(ADDR_BROADCAST, FRAMING_CMD_REGISTER_WRITE, data, sizeof(data));
 
     register_requester_read_back(reg, slot);
 }
@@ -512,7 +512,7 @@ static void handle_chlor_setpoint_command(uint8_t slot, const char *payload, int
     } else {
         ESP_LOGI(TAG, "Requesting chlorinator ORP setpoint %d mV", value);
     }
-    send_command(0xFFFF, 0x1E, data, sizeof(data));
+    send_command(ADDR_BROADCAST, 0x1E, data, sizeof(data));
 }
 
 static void handle_ph_setpoint_command(int index, const char *payload, int payload_len)
@@ -545,7 +545,7 @@ static void handle_valve_command(int valve_num, const char *payload, int payload
     const uint8_t data[] = {valve_idx, state};
 
     ESP_LOGI(TAG, "Setting valve %d to %s", valve_num, off_auto_on_name(state));
-    send_command(0xFFFF, 0x28, data, sizeof(data));
+    send_command(ADDR_BROADCAST, 0x28, data, sizeof(data));
 }
 
 

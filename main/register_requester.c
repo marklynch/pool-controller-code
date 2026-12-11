@@ -57,7 +57,7 @@ static void send_request(uint8_t reg_id, uint8_t slot, const char *description)
 {
     const uint8_t payload[] = {reg_id, slot};
     uint8_t frame[FRAMING_MIN_DATA_LEN + sizeof(payload)];
-    int frame_len = framing_build(0xFFFF, 0x39, payload, sizeof(payload), frame, sizeof(frame));
+    int frame_len = framing_build(ADDR_BROADCAST, 0x39, payload, sizeof(payload), frame, sizeof(frame));
     ESP_LOGI(TAG, "Requesting %s: register 0x%02X slot 0x%02X", description, reg_id, slot);
     bus_send_bytes(frame, frame_len);
     vTaskDelay(pdMS_TO_TICKS(REQUEST_INTERVAL_MS));

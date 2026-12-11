@@ -5,6 +5,7 @@
 #include "mqtt_poolclient.h"
 #include "mqtt_discovery.h"
 #include "message_decoder.h"
+#include "device_address.h"
 #include "unknown_buffer.h"
 #include "device_serial.h"
 #include "firmware_update.h"
@@ -755,10 +756,10 @@ static esp_err_t provision_post_handler(httpd_req_t *req)
 // Pool Status Handler
 // ======================================================
 
-static const seen_device_t *find_seen_device(const pool_state_t *st, uint8_t hi, uint8_t lo)
+static const seen_device_t *find_seen_device(const pool_state_t *st, uint16_t addr)
 {
     for (int i = 0; i < st->num_seen_devices; i++) {
-        if (st->seen_devices[i].addr_hi == hi && st->seen_devices[i].addr_lo == lo) {
+        if (addr_from_bytes(st->seen_devices[i].addr_hi, st->seen_devices[i].addr_lo) == addr) {
             return &st->seen_devices[i];
         }
     }
@@ -1129,7 +1130,7 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     } else {
         cJSON_AddNullToObject(gateway, "serial_number");
     }
-    add_fw_version(gateway, "firmware_version", find_seen_device(&state, 0x00, 0xF0));
+    add_fw_version(gateway, "firmware_version", find_seen_device(&state, ADDR_INTERNET_GATEWAY));
     static const char *const GATEWAY_IFACE_KEYS[MAX_GATEWAY_IFACES] = {
         [GATEWAY_IFACE_WIRED] = "wired",
         [GATEWAY_IFACE_WIFI]  = "wifi",
@@ -1163,7 +1164,7 @@ static esp_err_t status_get_handler(httpd_req_t *req)
 
     // Touchscreen
     cJSON *touchscreen = cJSON_CreateObject();
-    add_fw_version(touchscreen, "version", find_seen_device(&state, 0x00, 0x50));
+    add_fw_version(touchscreen, "version", find_seen_device(&state, ADDR_TOUCHSCREEN));
     cJSON_AddNumberToObject(touchscreen, "num_channels", state.num_channels);
     cJSON_AddItemToObject(root, "touchscreen", touchscreen);
 

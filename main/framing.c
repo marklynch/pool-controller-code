@@ -119,10 +119,10 @@ int framing_build(uint16_t dst, uint8_t cmd, const uint8_t *payload, int n,
     }
 
     out[0] = FRAMING_START_BYTE;
-    out[1] = SELF_DEVICE_ID_HI;
-    out[2] = SELF_DEVICE_ID_LO;
-    out[3] = dst >> 8;
-    out[4] = dst & 0xFF;
+    out[1] = ADDR_HI(ADDR_SELF);
+    out[2] = ADDR_LO(ADDR_SELF);
+    out[3] = ADDR_HI(dst);
+    out[4] = ADDR_LO(dst);
     out[5] = with_data ? FRAMING_TYPE_WITH_DATA : FRAMING_TYPE_NO_DATA;
     out[6] = 0x00;
     out[7] = cmd;
