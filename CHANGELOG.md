@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- Added a GitHub Actions workflow that generates an SBOM of the firmware (ESP-IDF, its bundled libraries and the managed components) with Espressif's esp-idf-sbom and checks it for known CVEs, weekly and whenever the dependencies or build configuration change
 ### Changed
 - Changed a batch of small internal cleanups: removed the TCP bridge's unused stop code and an unused buffer size, made the shared name tables read-only (moving them from RAM to flash), declared the light color table once, used the configured device name in Home Assistant discovery, relabelled CMD `0x3A` as Register Write / Control, and fixed stale comments
 ### Fixed
