@@ -454,6 +454,20 @@ The published release appears at `https://github.com/marklynch/pool-controller-c
 
 To re-test the workflow without cutting a real release, run it manually from the Actions tab (Build & Release → Run workflow). Manual runs build the firmware and upload it as a workflow artifact but do not create a GitHub Release.
 
+### Vulnerability scanning
+
+`.github/workflows/sbom.yml` builds the firmware and uses Espressif's [esp-idf-sbom](https://github.com/espressif/esp-idf-sbom) to generate an SPDX SBOM of everything linked into it: ESP-IDF and its bundled libraries (mbedTLS, lwIP, esp-mqtt and others) and the managed components in `dependencies.lock`. It then checks the SBOM against the NVD for known CVEs. It runs when the dependencies or the build configuration change, weekly (new CVEs are published against unchanged code), and on demand from the Actions tab. A run fails when the scan finds a vulnerability. The report is in the run summary, and the SBOM and report are in the run's artifacts. To scan faster, add a free NVD API key as an `NVDAPIKEY` repository secret.
+
+A CVE that has been reviewed and doesn't affect this firmware (for example, one in a library function the firmware never calls) is recorded in `.github/sbom-vex.json`, an [OpenVEX](https://openvex.dev) document, with its justification. The scan then reports it as excluded rather than failing. Each statement names the package version it was reviewed against (by CPE), so it stops applying when that package is upgraded.
+
+To run the same scan locally after `idf.py build`:
+
+```bash
+pip install esp-idf-sbom
+esp-idf-sbom create -o build/pool-controller.spdx build/project_description.json
+esp-idf-sbom check --vex .github/sbom-vex.json build/pool-controller.spdx
+```
+
 ### Website and web installer
 
 <https://poolcontrol.io> is the project website, and <https://poolcontrol.io/install/> flashes the latest release onto an ESP32-C6 from desktop Chrome or Edge, with no toolchain. The source is in `website/`, but the published site is assembled by `website/build-site.sh` rather than served as-is.

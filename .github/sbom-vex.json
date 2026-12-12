@@ -1,0 +1,77 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/marklynch/pool-controller-code/blob/main/.github/sbom-vex.json",
+  "author": "pool-controller-code maintainers",
+  "timestamp": "2026-12-12T00:00:00Z",
+  "version": 1,
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://nvd.nist.gov/vuln/detail/CVE-2026-67215",
+        "name": "CVE-2026-67215"
+      },
+      "timestamp": "2026-12-12T00:00:00Z",
+      "products": [
+        {
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:davegamble:cjson:1.7.19:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw is in cJSONUtils_ApplyPatches(). The firmware never uses cJSON_Utils, so the code is not linked into the image."
+    },
+    {
+      "vulnerability": {
+        "@id": "https://nvd.nist.gov/vuln/detail/CVE-2026-67217",
+        "name": "CVE-2026-67217"
+      },
+      "timestamp": "2026-12-12T00:00:00Z",
+      "products": [
+        {
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:davegamble:cjson:1.7.19:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw is in cJSONUtils_ApplyPatches(). The firmware never uses cJSON_Utils, so the code is not linked into the image."
+    },
+    {
+      "vulnerability": {
+        "@id": "https://nvd.nist.gov/vuln/detail/CVE-2026-67216",
+        "name": "CVE-2026-67216"
+      },
+      "timestamp": "2026-12-12T00:00:00Z",
+      "products": [
+        {
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:davegamble:cjson:1.7.19:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The flaw is in cJSON_Compare(), which the firmware never calls."
+    },
+    {
+      "vulnerability": {
+        "@id": "https://nvd.nist.gov/vuln/detail/CVE-2026-16554",
+        "name": "CVE-2026-16554"
+      },
+      "timestamp": "2026-12-12T00:00:00Z",
+      "products": [
+        {
+          "identifiers": {
+            "cpe23": "cpe:2.3:a:davegamble:cjson:1.7.19:*:*:*:*:*:*:*"
+          }
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+      "impact_statement": "The overflow needs a string of about 860 million control characters to be printed. The firmware prints only JSON it builds itself, from short fields, and parses only request bodies limited to small fixed-size buffers; such a string cannot exist on a device with well under 1 MB of RAM."
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+name: SBOM & vulnerability scan
+
+# Builds the firmware, generates an SPDX SBOM of everything linked into it
+# (ESP-IDF and its bundled libraries such as mbedTLS, lwIP and esp-mqtt, plus
+# the managed components in dependencies.lock) with Espressif's esp-idf-sbom,
+# and checks it against the NVD for known CVEs.
+#
+# Runs when the dependencies or the build configuration change, and weekly,
+# since new CVEs are published against unchanged code. A run fails when the
+# scan reports a vulnerability; the report is in the run summary and, with
+# the SBOM itself, in the run's artifacts.
+#
+# The NVD rate-limits anonymous queries. An NVDAPIKEY repository secret
+# (free from https://nvd.nist.gov/developers/request-an-api-key) speeds the
+# scan up about 10x; without it the scan still works, just slower.
+#
+# .github/sbom-vex.json (OpenVEX) records CVEs reviewed and found not to
+# affect this firmware, with the reason for each; the check reports them as
+# excluded instead of failing. Each statement names the package version it
+# was reviewed against, so it stops applying when that package is upgraded.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'dependencies.lock'
+      - 'main/idf_component.yml'
+      - 'sdkconfig.defaults'
+      - 'CMakeLists.txt'
+      - 'main/CMakeLists.txt'
+      - '.github/workflows/sbom.yml'
+      - '.github/sbom-vex.json'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'dependencies.lock'
+      - 'main/idf_component.yml'
+      - 'sdkconfig.defaults'
+      - 'CMakeLists.txt'
+      - 'main/CMakeLists.txt'
+      - '.github/workflows/sbom.yml'
+      - '.github/sbom-vex.json'
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sbom-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Must run in the ESP-IDF container: the SBOM is built from the IDF
+      # tree and component manifests that project_description.json points at.
+      # Keep esp_idf_version in step with build.yml so the scan covers what
+      # ships. The check's exit status is saved rather than failing here, so
+      # the report is still published below.
+      - name: Build firmware and scan SBOM
+        uses: espressif/esp-idf-ci-action@v1
+        env:
+          NVDAPIKEY: ${{ secrets.NVDAPIKEY }}
+        with:
+          esp_idf_version: v5.5.6
+          target: esp32c6
+          path: '.'
+          extra_docker_args: -e NVDAPIKEY
+          command: >-
+            idf.py build &&
+            python -m pip install --quiet esp-idf-sbom==1.5.0 &&
+            esp-idf-sbom --no-progress --no-color create
+            -o build/pool-controller.spdx build/project_description.json &&
+            { esp-idf-sbom --no-progress --no-color check build/pool-controller.spdx
+            --vex .github/sbom-vex.json --format markdown -o build/sbom-report.md;
+            echo $? > build/sbom-check-status; }
+
+      - name: Publish report
+        if: always()
+        run: |
+          if [ -f build/sbom-report.md ]; then
+            cat build/sbom-report.md
+            cat build/sbom-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload SBOM and report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: |
+            build/pool-controller.spdx
+            build/sbom-report.md
+          if-no-files-found: warn
+
+      # esp-idf-sbom check exits 1 when it finds a vulnerability, and with
+      # another code when the scan itself fails (e.g. the NVD is unreachable).
+      - name: Fail on findings
+        run: |
+          status=$(cat build/sbom-check-status 2>/dev/null || echo missing)
+          case "$status" in
+            0) echo "No known vulnerabilities found." ;;
+            1) echo "::error::Known vulnerabilities found; see the run summary."; exit 1 ;;
+            *) echo "::error::Vulnerability scan did not complete (status: $status)."; exit 1 ;;
+          esac
