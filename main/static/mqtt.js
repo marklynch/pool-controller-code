@@ -7,7 +7,7 @@
     const data = {
       enabled: $('enabled').checked,
       broker: $('broker').value,
-      port: parseInt($('port').value) || 1883,
+      port: Number($('port').value) || 1883,
       username: $('username').value,
       password: $('password').value,
     };

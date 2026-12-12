@@ -49,7 +49,7 @@
             dtd.appendChild(document.createTextNode(' (first ' + RAW_MAX_BYTES + ' bytes of ' + e.raw_len + ')'));
           dtd.appendChild(mkEl('div', 'First seen ' + fmtTime(e.first_seen), 'muted mt-2'));
           det.appendChild(dtd);
-          tr.addEventListener('click', () => {
+          tr.addEventListener('click', function () {
             det.hidden = !det.hidden;
           });
           tbody.appendChild(tr);

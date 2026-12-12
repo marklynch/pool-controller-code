@@ -59,7 +59,7 @@ function restartReload(el, msg, url) {
   const show = () => showAlert(el, lead + 'The device is restarting; this page ' +
     (url ? 'opens ' + url : 'reloads') + ' in ' + n + ' s.', 'success');
   show();
-  const timer = setInterval(function () {
+  const timer = setInterval(() => {
     if (--n > 0) { show(); return; }
     clearInterval(timer);
     showAlert(el, lead + 'The device is restarting; ' + (url ? 'opening ' + url : 'reloading') + '\u2026', 'success');
@@ -78,15 +78,15 @@ function bindToggle(id, url) {
     c.disabled = true;
     s.hidden = true;
     fetchJson(url + '?enabled=' + (want ? 1 : 0), { method: 'POST' })
-      .then(function (d) {
+      .then(d => {
         if (!d.success) throw new Error();
         c.checked = d.enabled;
       })
-      .catch(function () {
+      .catch(() => {
         c.checked = !want;
         showAlert(s, 'Could not save the setting.', 'danger');
       })
-      .finally(function () { c.disabled = false; });
+      .finally(() => { c.disabled = false; });
   });
 }
 

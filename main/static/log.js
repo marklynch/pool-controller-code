@@ -25,7 +25,9 @@
     gaps = 0,
     reconnects = 0;
   const logEl = $('log'),
-    statEl = $('log-status');
+    statEl = $('log-status'),
+    txBtn = $('tx-btn'),
+    txHex = $('tx-hex');
 
   function matches(l) {
     return !filter || l.toLowerCase().includes(filter);
@@ -128,8 +130,6 @@
   // The device logs the send (and any parse/collision error); the frame's
   // echo then comes back decoded as an RX MSG line. The text is left in
   // the box so the same frame can be resent.
-  const txBtn = $('tx-btn'),
-    txHex = $('tx-hex');
   $('tx-form').addEventListener('submit', function (e) {
     e.preventDefault();
     const v = txHex.value.trim();

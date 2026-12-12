@@ -34,10 +34,10 @@
   $('rebootBtn').addEventListener('click', function () {
     if (!confirm('Restart the device now?')) return;
     fetchJson('/reboot', { method: 'POST' })
-      .then(function () {
+      .then(() => {
         restartReload(s);
       })
-      .catch(function (e) {
+      .catch(e => {
         // A network error (fetch's TypeError) means the device restarted
         // before replying. An HTTP error came from a device that is still
         // running and didn't restart.
@@ -49,14 +49,14 @@
     if (!confirmRestart('Delete and re-create the Home Assistant entities? Their entity IDs will change.')) return;
     showAlert(s, 'Clearing entities...');
     fetchJson('/ha-reset', { method: 'POST' })
-      .then(function (d) {
+      .then(d => {
         if (d.success) {
           restartReload(s, 'Entities cleared.');
         } else {
           showAlert(s, 'Error: ' + d.message, 'danger');
         }
       })
-      .catch(function (e) {
+      .catch(e => {
         // The device restarts once the entities are cleared, so a network
         // error (fetch's TypeError) means it restarted before replying, as
         // for a reboot. An HTTP error or a reply that isn't JSON came from a

@@ -21,7 +21,7 @@
     if (vs.dataset.sig === sig) return;
     vs.dataset.sig = sig;
     vs.innerHTML = '';
-    (list || []).forEach(function (v, i) {
+    (list || []).forEach((v, i) => {
       const t = [];
       if (v === latest) t.push('latest');
       if (pre && pre[i]) t.push('pre-release');
@@ -79,21 +79,19 @@
   // 'checking' and polling carries on until the result arrives.
   function poll(q) {
     fetchJson('/update/check' + (q || ''))
-      .then(function (d) {
+      .then(d => {
         last = d.state;
         render(d);
         if (d.state === 'downloading' || d.state === 'checking') {
           polling = true;
-          setTimeout(function () {
-            poll();
-          }, 2000);
+          setTimeout(poll, 2000);
         } else {
           polling = false;
         }
         // A failed poll right after a download means the device rebooted
         // before we saw the 'success' state — treat it as success.
       })
-      .catch(function () {
+      .catch(() => {
         polling = false;
         if (last === 'downloading') render({ state: 'success' });
         else if (q) {
@@ -113,14 +111,14 @@
     if (!v) return;
     if (!confirmRestart('Download and install firmware ' + v + ' from GitHub?')) return;
     fetchJson('/update/github?version=' + encodeURIComponent(v), { method: 'POST' })
-      .then(function (d) {
+      .then(d => {
         if (d.success) {
           if (!polling) poll();
         } else {
           showAlert(s, 'Error: ' + (d.message || 'could not start'), 'danger');
         }
       })
-      .catch(function (e) {
+      .catch(e => {
         showAlert(s, 'Could not start the update: ' + e.message, 'danger');
       });
   });
@@ -134,8 +132,8 @@
       ? input.files[0].name
       : 'Drop a firmware .bin here or choose a file';
   });
-  ['dragenter', 'dragover'].forEach(t => dz.addEventListener(t, () => dz.classList.add('over')));
-  ['dragleave', 'drop'].forEach(t => dz.addEventListener(t, () => dz.classList.remove('over')));
+  ['dragenter', 'dragover'].forEach(t => dz.addEventListener(t, function () { dz.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(t => dz.addEventListener(t, function () { dz.classList.remove('over'); }));
 
   $('updateForm').addEventListener('submit', function (e) {
     e.preventDefault();
