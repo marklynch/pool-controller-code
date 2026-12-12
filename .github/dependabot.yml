@@ -8,3 +8,14 @@ updates:
       github-actions:
         patterns:
           - "*"
+
+  # The api.poolcontrol.io Worker (api/). Its only dependency is Wrangler, a
+  # dev dependency used to deploy it, so all updates come as one grouped PR.
+  - package-ecosystem: "npm"
+    directory: "/api"
+    schedule:
+      interval: "monthly"
+    groups:
+      api-npm:
+        patterns:
+          - "*"
