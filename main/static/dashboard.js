@@ -6,7 +6,6 @@
   const cfg = document.currentScript.dataset;
   const REFRESH_MS = Number(cfg.refreshMs);
 
-  const $ = id => document.getElementById(id);
   const esc = s => {
     const e = document.createElement('i');
     e.textContent = s;
@@ -133,11 +132,7 @@
   function load() {
     if (busy || document.hidden) return;
     busy = true;
-    fetch('/status')
-      .then(r => {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return r.json();
-      })
+    fetchJson('/status')
       .then(d => {
         render(d);
         $('err').hidden = true;
@@ -151,8 +146,7 @@
   setInterval(load, REFRESH_MS);
   document.addEventListener('visibilitychange', load);
 
-  fetch('/update/check')
-    .then(r => r.json())
+  fetchJson('/update/check')
     .then(u => {
       const c = $('fw-chip');
       if (u.update_available) c.innerHTML = '<span class="dot warn"></span>Update available: ' + esc(u.latest);

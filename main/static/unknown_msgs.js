@@ -11,22 +11,14 @@ function fmtTime(ts) {
   return ts > 0 ? fmtDateTime(new Date(ts * 1000)) : 'Unknown';
 }
 
-function mkEl(tag, txt, cls) {
-  const el = document.createElement(tag);
-  if (txt !== undefined) el.textContent = txt;
-  if (cls) el.className = cls;
-  return el;
-}
-
 function load() {
-  fetch('/unknown_msgs')
-    .then(r => r.json())
+  fetchJson('/unknown_msgs')
     .then(data => {
       const count = data.count || 0;
-      document.getElementById('unk-count').textContent = count + ' unique frame' + (count !== 1 ? 's' : '') + '. ';
-      const empty = document.getElementById('unk-empty');
-      const tbl = document.getElementById('unk-table');
-      const tbody = document.getElementById('unk-tbody');
+      $('unk-count').textContent = count + ' unique frame' + (count !== 1 ? 's' : '') + '. ';
+      const empty = $('unk-empty');
+      const tbl = $('unk-table');
+      const tbody = $('unk-tbody');
       tbody.innerHTML = '';
       empty.hidden = count !== 0;
       tbl.hidden = count === 0;
@@ -64,17 +56,17 @@ function load() {
       });
     })
     .catch(err => {
-      showAlert(document.getElementById('unk-error'), 'Error loading data: ' + err, 'danger');
+      showAlert($('unk-error'), 'Error loading data: ' + err.message, 'danger');
     });
 }
 
 load();
 
-document.getElementById('clear-btn').addEventListener('click', function () {
+$('clear-btn').addEventListener('click', function () {
   if (!confirm('Clear all unknown message records?')) return;
-  fetch('/unknown_msgs/clear', { method: 'POST' })
+  fetchJson('/unknown_msgs/clear', { method: 'POST' })
     .then(() => load())
     .catch(err => {
-      showAlert(document.getElementById('unk-error'), 'Clear failed: ' + err, 'danger');
+      showAlert($('unk-error'), 'Clear failed: ' + err.message, 'danger');
     });
 });

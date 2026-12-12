@@ -23,8 +23,8 @@ let bytes = 0,
 let captureStart = new Date(),
   gaps = 0,
   reconnects = 0;
-const logEl = document.getElementById('log'),
-  statEl = document.getElementById('log-status');
+const logEl = $('log'),
+  statEl = $('log-status');
 
 function matches(l) {
   return !filter || l.toLowerCase().includes(filter);
@@ -42,12 +42,8 @@ function status() {
 }
 
 function lineEl(l) {
-  const s = document.createElement('span'),
-    m = /^([EWIDV]) \(/.exec(l);
-  if (m) s.className = 'l' + m[1];
-  else if (l.startsWith('--- ')) s.className = 'lM';
-  s.textContent = l + '\n';
-  return s;
+  const m = /^([EWIDV]) \(/.exec(l);
+  return mkEl('span', l + '\n', m ? 'l' + m[1] : l.startsWith('--- ') ? 'lM' : '');
 }
 
 function render() {
@@ -101,7 +97,7 @@ function connect() {
     everOpen = true;
     state = 'Live';
     txBtn.disabled = false;
-    document.getElementById('log-dot').className = 'dot ok';
+    $('log-dot').className = 'dot ok';
     status();
   };
   ws.onmessage = e => {
@@ -112,7 +108,7 @@ function connect() {
   ws.onclose = () => {
     state = 'Disconnected, retrying…';
     txBtn.disabled = true;
-    document.getElementById('log-dot').className = 'dot bad';
+    $('log-dot').className = 'dot bad';
     status();
     ws = null;
     setTimeout(connect, 2000);
@@ -131,9 +127,9 @@ setInterval(() => {
 // The device logs the send (and any parse/collision error); the frame's
 // echo then comes back decoded as an RX MSG line. The text is left in
 // the box so the same frame can be resent.
-const txBtn = document.getElementById('tx-btn'),
-  txHex = document.getElementById('tx-hex');
-document.getElementById('tx-form').addEventListener('submit', function (e) {
+const txBtn = $('tx-btn'),
+  txHex = $('tx-hex');
+$('tx-form').addEventListener('submit', function (e) {
   e.preventDefault();
   const v = txHex.value.trim();
   const ok = /^[0-9a-f]{2}(\s*[0-9a-f]{2})*$/i.test(v);
@@ -142,15 +138,15 @@ document.getElementById('tx-form').addEventListener('submit', function (e) {
   if (ok && ws && ws.readyState === 1) ws.send(TX_PREFIX + v);
 });
 
-document.getElementById('pause-btn').addEventListener('click', function () {
+$('pause-btn').addEventListener('click', function () {
   paused = !paused;
   this.querySelector('span').textContent = paused ? 'Resume' : 'Pause';
-  document.getElementById('pause-icon').className = 'i i-' + (paused ? 'play' : 'pause');
+  $('pause-icon').className = 'i i-' + (paused ? 'play' : 'pause');
   if (!paused) render();
   status();
 });
 
-document.getElementById('clear-btn').addEventListener('click', function () {
+$('clear-btn').addEventListener('click', function () {
   if (lines.length && !confirm('Discard the ' + lines.length + ' captured lines?')) return;
   lines.length = 0;
   bytes = 0;
@@ -162,7 +158,7 @@ document.getElementById('clear-btn').addEventListener('click', function () {
   status();
 });
 
-document.getElementById('filter').addEventListener('input', function () {
+$('filter').addEventListener('input', function () {
   filter = this.value.toLowerCase();
   render();
 });
@@ -251,27 +247,18 @@ function header(st, err, unk, end) {
 }
 
 // Fetches JSON with a timeout, so a stalled request can't hold up the
-// download. Returns {data} or {err}.
-async function getJson(u) {
-  try {
-    const ac = new AbortController(),
-      t = setTimeout(() => ac.abort(), 5000);
-    const r = await fetch(u, { signal: ac.signal });
-    clearTimeout(t);
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    return { data: await r.json() };
-  } catch (e) {
-    return { err: e.message || String(e) };
-  }
+// download. Resolves to {data} or {err}, never rejects.
+function getJson(u) {
+  return fetchJson(u, {}, 5000).then(data => ({ data }), e => ({ err: e.message || String(e) }));
 }
 
-document.getElementById('dl-btn').addEventListener('click', async function () {
+$('dl-btn').addEventListener('click', async function () {
   const d = new Date();
   const [s, unk] = await Promise.all([getJson('/status'), getJson('/unknown_msgs')]);
   const name = stampedName('pool-controller-log', 'txt', d);
   const text = header(s.data || null, s.err, unk, d) + lines.join('\n') + (lines.length ? '\n' : '') + partial;
   const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-  const a = document.createElement('a');
+  const a = mkEl('a');
   a.href = url;
   a.download = name;
   document.body.appendChild(a);

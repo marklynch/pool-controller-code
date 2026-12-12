@@ -2,11 +2,11 @@
 
 // ---- Update from GitHub ----
 (function () {
-  const s = document.getElementById('ghStatus');
-  const p = document.getElementById('ghProgress');
-  const vs = document.getElementById('ghVersion');
-  const bC = document.getElementById('ghCheck');
-  const bI = document.getElementById('ghInstall');
+  const s = $('ghStatus');
+  const p = $('ghProgress');
+  const vs = $('ghVersion');
+  const bC = $('ghCheck');
+  const bI = $('ghInstall');
   let polling = false;
   let last = '';
   let rebooting = false;
@@ -22,12 +22,11 @@
     vs.dataset.sig = sig;
     vs.innerHTML = '';
     (list || []).forEach(function (v, i) {
-      const o = document.createElement('option');
       const t = [];
       if (v === latest) t.push('latest');
       if (pre && pre[i]) t.push('pre-release');
+      const o = mkEl('option', v + (t.length ? ' (' + t.join(', ') + ')' : ''));
       o.value = v;
-      o.textContent = v + (t.length ? ' (' + t.join(', ') + ')' : '');
       if (v === latest) o.selected = true;
       vs.appendChild(o);
     });
@@ -64,10 +63,9 @@
     } else if (d.update_available) {
       showAlert(s, 'Update available: ' + d.latest + ' (installed ' + d.installed + '). ', 'warning');
       if (d.release_url) {
-        const a = document.createElement('a');
+        const a = mkEl('a', 'Release notes');
         a.href = d.release_url;
         a.target = '_blank';
-        a.textContent = 'Release notes';
         s.appendChild(a);
       }
     } else if (d.checked) {
@@ -80,8 +78,7 @@
   // q='?refresh=1' asks the device to start a check; the reply then reads
   // 'checking' and polling carries on until the result arrives.
   function poll(q) {
-    fetch('/update/check' + (q || ''))
-      .then(r => r.json())
+    fetchJson('/update/check' + (q || ''))
       .then(function (d) {
         last = d.state;
         render(d);
@@ -115,8 +112,7 @@
     const v = vs.value;
     if (!v) return;
     if (!confirmRestart('Download and install firmware ' + v + ' from GitHub?')) return;
-    fetch('/update/github?version=' + encodeURIComponent(v), { method: 'POST' })
-      .then(r => r.json())
+    fetchJson('/update/github?version=' + encodeURIComponent(v), { method: 'POST' })
       .then(function (d) {
         if (d.success) {
           if (!polling) poll();
@@ -130,10 +126,10 @@
 
 // ---- Upload a file ----
 (function () {
-  const input = document.getElementById('firmware');
-  const dz = document.getElementById('dropzone');
+  const input = $('firmware');
+  const dz = $('dropzone');
   input.addEventListener('change', function () {
-    document.getElementById('dropText').textContent = input.files[0]
+    $('dropText').textContent = input.files[0]
       ? input.files[0].name
       : 'Drop a firmware .bin here or choose a file';
   });
@@ -141,17 +137,17 @@
   ['dragleave', 'drop'].forEach(t => dz.addEventListener(t, () => dz.classList.remove('over')));
 })();
 
-document.getElementById('updateForm').addEventListener('submit', function (e) {
+$('updateForm').addEventListener('submit', function (e) {
   e.preventDefault();
-  const file = document.getElementById('firmware').files[0];
+  const file = $('firmware').files[0];
   if (!file) {
     alert('Please select a file');
     return;
   }
   if (!confirmRestart('Install ' + file.name + '?')) return;
-  const status = document.getElementById('status');
-  const progressBar = document.getElementById('progressBar');
-  const progressText = document.getElementById('progressText');
+  const status = $('status');
+  const progressBar = $('progressBar');
+  const progressText = $('progressText');
   showAlert(status, 'Uploading firmware (' + Math.round(file.size / 1024) + 'KB)...');
   progressBar.value = 0;
   progressBar.hidden = false;

@@ -3,29 +3,28 @@
 
 bindJsonDownload('dl-json', 'pool-controller-status');
 
-fetch('/status')
-  .then(r => r.json())
+fetchJson('/status')
   .then(data => {
-    document.getElementById('status-content').textContent = JSON.stringify(data, null, 2);
+    $('status-content').textContent = JSON.stringify(data, null, 2);
     let localTime = 'NTP not synced';
     if (data.current_time && data.current_time !== 'NTP not synced') {
       localTime = fmtDateTime(new Date(data.current_time.replace(' UTC', 'Z').replace(' ', 'T')));
     }
-    const ti = document.getElementById('time-info');
+    const ti = $('time-info');
     ti.textContent = 'Device time ' + localTime + ' · last bus update ' + data.time_since_last_update;
     ti.hidden = false;
   })
   .catch(e => {
-    showAlert(document.getElementById('status-error'), 'Error loading status: ' + e, 'danger');
-    document.getElementById('status-content').textContent = '';
+    showAlert($('status-error'), 'Error loading status: ' + e.message, 'danger');
+    $('status-content').textContent = '';
   });
 
-document.getElementById('copy-btn').addEventListener('click', function () {
+$('copy-btn').addEventListener('click', function () {
   // navigator.clipboard needs a secure context, which a plain-http
   // device page isn't, so copy through a selection instead.
   const sel = getSelection(),
     rg = document.createRange();
-  rg.selectNodeContents(document.getElementById('status-content'));
+  rg.selectNodeContents($('status-content'));
   sel.removeAllRanges();
   sel.addRange(rg);
   const ok = document.execCommand('copy');
