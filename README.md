@@ -474,7 +474,7 @@ Every workflow sets its own `permissions:`, read-only unless a job needs more, a
 
 ### Static analysis
 
-`.github/workflows/codeql.yml` runs GitHub's [CodeQL](https://codeql.github.com) on every PR and push to `main`, and weekly. The firmware's C is analysed from a real build: the job runs in the ESP-IDF image, the same version the release build uses, and CodeQL watches `idf.py build`. The JavaScript (web UI scripts, API Worker, site), the Python helpers and the workflows themselves are analysed without a build. Findings are in the Security tab under Code scanning, and on the PR that introduces them. Leave GitHub's code scanning "default setup" off: while it is on, results from this workflow are rejected.
+`.github/workflows/codeql.yml` runs GitHub's [CodeQL](https://codeql.github.com) on every PR and push to `main`, and weekly. The firmware's C is analysed from a real build: the job runs in the ESP-IDF image, the same version the release build uses, and CodeQL watches `idf.py build`. Findings in the managed components (`managed_components/`, Espressif's code) are dropped before upload. The JavaScript (web UI scripts, API Worker, site), the Python helpers and the workflows themselves are analysed without a build. Findings are in the Security tab under Code scanning, and on the PR that introduces them. Leave GitHub's code scanning "default setup" off: while it is on, results from this workflow are rejected.
 
 ### Vulnerability scanning
 
