@@ -26,8 +26,8 @@ static const char *TAG = "MSG_DECODER";
 #define UINT16_LE(ptr, offset) ((uint16_t)((ptr)[(offset)] | ((ptr)[(offset)+1] << 8)))
 
 // Read 32-bit little-endian value from buffer at offset
-#define UINT32_LE(ptr, offset) ((uint32_t)((ptr)[(offset)] | ((ptr)[(offset)+1] << 8) | \
-                                            ((ptr)[(offset)+2] << 16) | ((ptr)[(offset)+3] << 24)))
+#define UINT32_LE(ptr, offset) ((uint32_t)(ptr)[(offset)] | ((uint32_t)(ptr)[(offset)+1] << 8) | \
+                                ((uint32_t)(ptr)[(offset)+2] << 16) | ((uint32_t)(ptr)[(offset)+3] << 24))
 
 // ======================================================
 // Undocumented-payload recording

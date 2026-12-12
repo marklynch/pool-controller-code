@@ -30,7 +30,7 @@ static uint32_t ip_string_to_uint32(const char *ip_str)
 {
     uint8_t ip[4];
     sscanf(ip_str, "%hhu.%hhu.%hhu.%hhu", &ip[0], &ip[1], &ip[2], &ip[3]);
-    return (ip[0] << 24) | (ip[1] << 16) | (ip[2] << 8) | ip[3];
+    return ((uint32_t)ip[0] << 24) | ((uint32_t)ip[1] << 16) | ((uint32_t)ip[2] << 8) | ip[3];
 }
 
 // Bytes appended after the query copy: name ptr(2) + type(2) + class(2) + TTL(4) + rdlength(2) + rdata(4)

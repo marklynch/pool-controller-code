@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Changed the minimum ESP-IDF version for building the firmware to 5.5.5. From 5.5.5 the HTTP server answers the WebSocket handshake itself, so the Debug log page's origin check and viewer registration now run in its pre- and post-handshake callbacks, which `sdkconfig.defaults` turns on. A build without them fails rather than producing a Debug log that never shows anything
 - Changed the status page, Home Assistant discovery and the energy meter to stop copying the whole pool state onto their task stacks, which let the energy meter's stack shrink from 8 KB to 4 KB, and moved every task's stack size and priority into the configuration header, with an error logged if a task can't be started
 ### Fixed
+- Fixed undefined behaviour reading a 32-bit value whose top byte is 0x80 or more (`UINT32_LE`, used for the Internet Gateway's serial number): the byte was shifted into a signed `int`'s sign bit. Found by the new decoder fuzzer. The same fix applies to the rescue portal's DNS server, which converted its own address the same way on every start
 - Fixed hex frames sent from the Debug log page or the TCP bridge being cut off without a word past 256 bytes, and a `+` sign being accepted as part of a hex byte: both are now rejected with an error
 ### Removed
 ### Deprecated

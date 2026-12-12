@@ -1,0 +1,5 @@
+# Internet Gateway serial number (CMD 0x37 item 0x04) whose top byte is 0x80
+# or more. Found by the decoder fuzzer: UINT32_LE shifted that byte into an
+# int's sign bit, which is undefined behaviour.
+I (00:00:01.000) MSG_DECODER: RX MSG: 02 00 F0 FF FF 80 00 37 11 B8 04 A3 15 21 F2 CF 03
+I (00:00:01.000) MSG_DECODER: [Internet Gateway -> Broadcast] Serial number - 4062254499 (0xF22115A3)
