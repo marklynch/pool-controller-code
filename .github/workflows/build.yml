@@ -40,6 +40,8 @@ jobs:
 
       # Pin an exact ESP-IDF release: the plain v5.5 image tag is 5.5.0 and
       # never moves. Keep sbom.yml and components.yml on the same version.
+      # The full flash image is merged in the same container, with the
+      # esptool that ships with this ESP-IDF, so nothing is fetched from PyPI.
       - name: Build firmware
         uses: espressif/esp-idf-ci-action@e6f5c74232b1ccd4c97ed641f1e48553853f1fd5  # v1.2.0
         env:
@@ -49,10 +51,10 @@ jobs:
           target: esp32c6
           path: '.'
           extra_docker_args: -e PROJECT_VER
-          command: idf.py build
-
-      - name: Install esptool
-        run: pip install esptool
+          command: >-
+            idf.py build &&
+            cd build &&
+            esptool.py --chip esp32c6 merge_bin -o pool-controller-full.bin @flash_args
 
       - name: Stage release artifacts
         working-directory: build
@@ -61,9 +63,7 @@ jobs:
         run: |
           mkdir -p ../artifacts
           cp pool-controller.bin "../artifacts/pool-controller-update-${VER}.bin"
-          esptool.py --chip esp32c6 merge_bin \
-            -o "../artifacts/pool-controller-full-${VER}.bin" \
-            @flash_args
+          cp pool-controller-full.bin "../artifacts/pool-controller-full-${VER}.bin"
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
