@@ -10,10 +10,26 @@
 #include "cJSON.h"
 #include <string.h>
 #include <inttypes.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 static const char *TAG = "MQTT_PUBLISH";
+
+// Appends to a payload being built in buf, which holds *len characters so far.
+// A piece that doesn't fit sets *len to size, so the appends after it write
+// nothing and the caller sees the payload was cut off: check *len < size
+// before using buf.
+__attribute__((format(printf, 4, 5)))
+static void payload_appendf(char *buf, size_t size, size_t *len, const char *fmt, ...)
+{
+    if (*len >= size) return;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf + *len, size - *len, fmt, ap);
+    va_end(ap);
+    *len = (n < 0 || (size_t)n >= size - *len) ? size : *len + (size_t)n;
+}
 
 // Everything from here to s_channel_discovery_name records what has been
 // published. All of it starts zeroed, and mqtt_publish_forget() must zero each
@@ -897,60 +913,66 @@ void mqtt_publish_chlorinator(const pool_state_t *current_state)
     mqtt_topic(topic, sizeof(topic), "chlorinator/state");
 
     char payload[512];
-    int len = snprintf(payload, sizeof(payload), "{");
+    size_t len = 0;
+    payload_appendf(payload, sizeof(payload), &len, "{");
 
     // pH reading
     if (current_state->ph_valid) {
-        len += snprintf(payload + len, sizeof(payload) - len,
-                       "\"ph\":%.1f", current_state->ph_reading / (double)CHLOR_PH_SCALE);
+        payload_appendf(payload, sizeof(payload), &len,
+                        "\"ph\":%.1f", current_state->ph_reading / (double)CHLOR_PH_SCALE);
     } else {
-        len += snprintf(payload + len, sizeof(payload) - len, "\"ph\":null");
+        payload_appendf(payload, sizeof(payload), &len, "\"ph\":null");
     }
 
     // pH setpoint
     if (current_state->ph_setpoint_valid) {
-        len += snprintf(payload + len, sizeof(payload) - len,
-                       ",\"ph_setpoint\":%.1f", current_state->ph_setpoint / (double)CHLOR_PH_SCALE);
+        payload_appendf(payload, sizeof(payload), &len,
+                        ",\"ph_setpoint\":%.1f", current_state->ph_setpoint / (double)CHLOR_PH_SCALE);
     } else {
-        len += snprintf(payload + len, sizeof(payload) - len, ",\"ph_setpoint\":null");
+        payload_appendf(payload, sizeof(payload), &len, ",\"ph_setpoint\":null");
     }
 
     // ORP reading
     if (current_state->orp_valid) {
-        len += snprintf(payload + len, sizeof(payload) - len,
-                       ",\"orp\":%d", current_state->orp_reading);
+        payload_appendf(payload, sizeof(payload), &len,
+                        ",\"orp\":%d", current_state->orp_reading);
     } else {
-        len += snprintf(payload + len, sizeof(payload) - len, ",\"orp\":null");
+        payload_appendf(payload, sizeof(payload), &len, ",\"orp\":null");
     }
 
     // ORP setpoint
     if (current_state->orp_setpoint_valid) {
-        len += snprintf(payload + len, sizeof(payload) - len,
-                       ",\"orp_setpoint\":%d", current_state->orp_setpoint);
+        payload_appendf(payload, sizeof(payload), &len,
+                        ",\"orp_setpoint\":%d", current_state->orp_setpoint);
     } else {
-        len += snprintf(payload + len, sizeof(payload) - len, ",\"orp_setpoint\":null");
+        payload_appendf(payload, sizeof(payload), &len, ",\"orp_setpoint\":null");
     }
 
     // Chlorinator statistics: pH is stored x10, the rest in whole units
     for (int i = 0; i < CHLOR_STAT_COUNT; i++) {
         const char *key = mqtt_chlor_stat_key((chlor_stat_t)i);
         if (!current_state->chlor_stats_valid[i]) {
-            len += snprintf(payload + len, sizeof(payload) - len, ",\"%s\":null", key);
+            payload_appendf(payload, sizeof(payload), &len, ",\"%s\":null", key);
         } else if (chlor_stat_is_ph((chlor_stat_t)i)) {
-            len += snprintf(payload + len, sizeof(payload) - len,
-                           ",\"%s\":%.1f", key, current_state->chlor_stats[i] / (double)CHLOR_PH_SCALE);
+            payload_appendf(payload, sizeof(payload), &len,
+                            ",\"%s\":%.1f", key, current_state->chlor_stats[i] / (double)CHLOR_PH_SCALE);
         } else {
-            len += snprintf(payload + len, sizeof(payload) - len,
-                           ",\"%s\":%" PRIu32, key, current_state->chlor_stats[i]);
+            payload_appendf(payload, sizeof(payload), &len,
+                            ",\"%s\":%" PRIu32, key, current_state->chlor_stats[i]);
         }
     }
 
     // Salt chlorinator setpoint
     if (current_state->chlor_output_level_valid) {
-        len += snprintf(payload + len, sizeof(payload) - len,
-                       ",\"chlor_output_level\":%d}", current_state->chlor_output_level);
+        payload_appendf(payload, sizeof(payload), &len,
+                        ",\"chlor_output_level\":%d}", current_state->chlor_output_level);
     } else {
-        len += snprintf(payload + len, sizeof(payload) - len, "}");
+        payload_appendf(payload, sizeof(payload), &len, "}");
+    }
+    if (len >= sizeof(payload)) {
+        ESP_LOGE(TAG, "Chlorinator state is too long for its %u-byte buffer, not published",
+                 (unsigned)sizeof(payload));
+        return;
     }
 
     mqtt_publish(topic, payload, 0, true);
@@ -1004,22 +1026,28 @@ void mqtt_publish_pump(const pool_state_t *current_state)
     mqtt_topic(topic, sizeof(topic), "pump/state");
 
     char payload[128];
-    int len = snprintf(payload, sizeof(payload), "{");
+    size_t len = 0;
+    payload_appendf(payload, sizeof(payload), &len, "{");
 
     // Pump speed
     if (current_state->pump_speed_valid) {
-        len += snprintf(payload + len, sizeof(payload) - len,
-                       "\"speed_rpm\":%d,", current_state->pump_speed);
+        payload_appendf(payload, sizeof(payload), &len,
+                        "\"speed_rpm\":%d,", current_state->pump_speed);
     } else {
-        len += snprintf(payload + len, sizeof(payload) - len, "\"speed_rpm\":null,");
+        payload_appendf(payload, sizeof(payload), &len, "\"speed_rpm\":null,");
     }
     
     // Pump power
     if (current_state->pump_power_watts_valid) {
-        len += snprintf(payload + len, sizeof(payload) - len,
-                       "\"power_watts\":%d}", current_state->pump_power_watts);
+        payload_appendf(payload, sizeof(payload), &len,
+                        "\"power_watts\":%d}", current_state->pump_power_watts);
     } else {
-        len += snprintf(payload + len, sizeof(payload) - len, "\"power_watts\":null}");
+        payload_appendf(payload, sizeof(payload), &len, "\"power_watts\":null}");
+    }
+    if (len >= sizeof(payload)) {
+        ESP_LOGE(TAG, "Pump state is too long for its %u-byte buffer, not published",
+                 (unsigned)sizeof(payload));
+        return;
     }
 
     mqtt_publish(topic, payload, 0, true);
