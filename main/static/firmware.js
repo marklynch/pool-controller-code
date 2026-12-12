@@ -119,6 +119,9 @@
         } else {
           showAlert(s, 'Error: ' + (d.message || 'could not start'), 'danger');
         }
+      })
+      .catch(function (e) {
+        showAlert(s, 'Could not start the update: ' + e.message, 'danger');
       });
   });
   poll();
@@ -136,11 +139,8 @@
 
   $('updateForm').addEventListener('submit', function (e) {
     e.preventDefault();
-    const file = $('firmware').files[0];
-    if (!file) {
-      alert('Please select a file');
-      return;
-    }
+    // The input is required, so the form can't be submitted without a file.
+    const file = input.files[0];
     if (!confirmRestart('Install ' + file.name + '?')) return;
     const status = $('status');
     const progressBar = $('progressBar');
