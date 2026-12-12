@@ -1125,7 +1125,7 @@ I (02:36:29.686) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 active
 I (02:36:29.804) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 38 0F 17 E1 01 00 E2 03 
 I (02:36:29.806) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 2 active - No
 I (02:36:39.944) MSG_DECODER: RX MSG: 02 00 90 FF FF 00 00 13 0B AE 03 
-W (02:36:39.946) MSG_DECODER: Unhandled [RolaChem -> Broadcast] CMD=0x13 (Chlorinator Change Notice) LEN=11 payload=[]
+I (02:36:39.946) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator change notice
 I (02:36:40.114) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 12 0D 2F 00 00 03 
 I (02:36:40.116) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator status - 0x00
 I (02:36:40.294) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 0A 0E 28 02 01 03 03 
@@ -1489,7 +1489,7 @@ I (02:38:37.536) MSG_DECODER: [Connect 8/10 -> Touch Screen] Controller heartbea
 I (02:38:44.704) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 38 0F 17 20 03 00 23 03 
 I (02:38:44.706) MSG_DECODER: [Touch Screen -> Broadcast] Active favourite - Pool (0x00)
 I (02:38:57.564) MSG_DECODER: RX MSG: 02 00 90 FF FF 00 00 13 0B AE 03 
-W (02:38:57.566) MSG_DECODER: Unhandled [RolaChem -> Broadcast] CMD=0x13 (Chlorinator Change Notice) LEN=11 payload=[]
+I (02:38:57.566) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator change notice
 I (02:38:57.744) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 12 0D 2F 00 00 03 
 I (02:38:57.746) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator status - 0x00
 I (02:38:57.924) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 0A 0E 28 02 01 03 03 
@@ -1655,7 +1655,7 @@ I (02:40:03.464) MSG_DECODER: [Connect 8/10 -> Broadcast] Heater - Off, Service 
 I (02:40:03.534) MSG_DECODER: RX MSG: 02 00 62 00 50 80 00 2B 0E 6D 02 00 02 03 
 I (02:40:03.534) MSG_DECODER: [Connect 8/10 -> Touch Screen] Controller heartbeat (CMD 0x2B): 0x02 0x00
 I (02:40:20.064) MSG_DECODER: RX MSG: 02 00 90 FF FF 00 00 13 0B AE 03 
-W (02:40:20.066) MSG_DECODER: Unhandled [RolaChem -> Broadcast] CMD=0x13 (Chlorinator Change Notice) LEN=11 payload=[]
+I (02:40:20.066) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator change notice
 I (02:40:20.234) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 12 0D 2F 00 00 03 
 I (02:40:20.235) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator status - 0x00
 I (02:40:20.414) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 0A 0E 28 02 01 03 03 

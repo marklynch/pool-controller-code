@@ -4631,6 +4631,27 @@ bool decode_message(const uint8_t *data, int len, message_decoder_context_t *ctx
 }
 
 /**
+ * Handler: Chlorinator Change Notice (CMD 0x13), a frame with no data.
+ * The VX 11S v3 broadcasts it when it starts up (seen when the Filter channel
+ * turned on and powered it), and the RolaChem heads its off-cycle setup-save
+ * burst with it. Log-only. A frame that carries data is unexpected and goes to
+ * handle_unknown(). See PROTOCOL.md command `0x13`.
+ */
+static bool handle_chlorinator_change_notice(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    if (payload_len != 0) {
+        return handle_unknown(data, len, payload, payload_len, addr_info, ctx);
+    }
+
+    ESP_LOGI(TAG, "%s Chlorinator change notice", addr_info);
+    return true;
+}
+
+/**
  * Router: Device status (CMD 0x12)
  *
  * Every device sends its own CMD 0x12 alongside its CMD 0x0A firmware
@@ -4823,7 +4844,7 @@ static const cmd_entry_t CMD_TABLE[256] = {
     [0x10] = {"Channel Toggle Cmd",              handle_channel_toggle_cmd},
     [0x11] = {"Pump Toggle Request",             NULL},
     [0x12] = {"Device Status",                   handle_device_status},
-    [0x13] = {"Chlorinator Change Notice",       NULL},
+    [0x13] = {"Chlorinator Change Notice",       handle_chlorinator_change_notice},
     [0x14] = {"Mode",                            handle_mode},
     [0x15] = {"Mode Toggle Cmd",                 handle_mode_toggle_cmd},
     [0x16] = {"Temperature Reading",             handle_temp_reading},

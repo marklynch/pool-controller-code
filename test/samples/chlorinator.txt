@@ -4,7 +4,7 @@ I (23:22:12.179) MSG_DECODER: [VX 11S v3 Salt Chlorinator -> Broadcast] VX 11S v
 02 00 81 FF FF 80 00 12 0D 20 00 00 03 
 
 I (23:22:13.177) MSG_DECODER: RX MSG: 02 00 81 FF FF 00 00 13 0B 9F 03
-W (23:22:13.178) MSG_DECODER: Unhandled [VX 11S v3 Salt Chlorinator -> Broadcast] CMD=0x13 (Chlorinator Change Notice) LEN=11 payload=[]
+I (23:22:13.178) MSG_DECODER: [VX 11S v3 Salt Chlorinator -> Broadcast] Chlorinator change notice
 02 00 81 FF FF 00 00 13 0B 9F 03
 
 # Safety Backwash button pressed: the chlorinator asks for the Filter channel
@@ -55,3 +55,8 @@ I (03:33:11.503) BUS: TX: 02 AC 1D 00 50 80 00 0F 0E B8 01 03 04 03 (14 bytes)
 I (03:33:11.523) BUS: TX complete: 14 bytes written and transmitted
 I (03:33:11.534) MSG_DECODER: RX MSG: 02 AC 1D 00 50 80 00 0F 0E B8 01 03 04 03 
 I (03:33:11.535) MSG_DECODER: [Pool Controller ESP32 -> Touch Screen] Set channel state - channel 1 -> Low (0x03)
+
+# Synthetic: the 0x13 notice has never carried data, so a frame with data is unhandled.
+I (07:35:54.000) MSG_DECODER: RX MSG: 02 00 81 FF FF 80 00 13 0D 21 01 01 03
+W (07:35:54.001) MSG_DECODER: Unhandled [VX 11S v3 Salt Chlorinator -> Broadcast] CMD=0x13 (Chlorinator Change Notice) LEN=13 payload=[01]
+02 00 81 FF FF 80 00 13 0D 21 01 01 03
