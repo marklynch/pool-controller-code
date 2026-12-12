@@ -48,6 +48,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # The checkout belongs to another user than the container's root, and
+      # git refuses to work in it (CodeQL reads the commit and the PR's diff
+      # through git) unless told otherwise.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
         with:
@@ -55,12 +61,10 @@ jobs:
           build-mode: manual
 
       # The job container doesn't run the image's entrypoint, so set up the
-      # ESP-IDF environment here. The checkout belongs to another user than
-      # the container's root, which git refuses unless told otherwise.
+      # ESP-IDF environment here
       - name: Build firmware
         shell: bash
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           . "$IDF_PATH/export.sh"
           idf.py build
 
