@@ -33,15 +33,16 @@
   const s = $('dangerStatus');
   $('rebootBtn').addEventListener('click', function () {
     if (!confirm('Restart the device now?')) return;
-    // A network error means the device restarted before the response
-    // arrived, so treat it the same as success.
-    fetch('/reboot', { method: 'POST' })
-      .then(r => r.json())
+    fetchJson('/reboot', { method: 'POST' })
       .then(function () {
         restartReload(s);
       })
-      .catch(function () {
-        restartReload(s);
+      .catch(function (e) {
+        // A network error (fetch's TypeError) means the device restarted
+        // before replying. An HTTP error came from a device that is still
+        // running and didn't restart.
+        if (e instanceof TypeError) restartReload(s);
+        else showAlert(s, 'Error: ' + e.message, 'danger');
       });
   });
   $('haResetBtn').addEventListener('click', function () {
