@@ -27,7 +27,7 @@
 #include "pump_telemetry.h"
 #include "channel_energy.h"
 #include "unknown_buffer.h"
-#include "heap_monitor.h"
+#include "device_diagnostics.h"
 #include "firmware_update.h"
 #include "usage_report.h"
 
@@ -145,6 +145,13 @@ static void confirm_ota_image_when_stable(void)
     }
 }
 
+// Runs on the lwIP task each time NTP sets the clock: only hand off
+static void on_time_sync(struct timeval *tv)
+{
+    (void)tv;
+    device_diagnostics_wake();
+}
+
 // ======================================================
 // app_main
 // ======================================================
@@ -239,6 +246,8 @@ void app_main(void)
 
     // Start NTP time sync
     esp_sntp_config_t sntp_config = ESP_NETIF_SNTP_DEFAULT_CONFIG(NTP_SERVER);
+    // The last-boot time can be published once the clock is set
+    sntp_config.sync_cb = on_time_sync;
     esp_netif_sntp_init(&sntp_config);
     ESP_LOGI(TAG, "NTP sync started with server: %s", NTP_SERVER);
 
@@ -271,8 +280,9 @@ void app_main(void)
     channel_energy_start();
 
     // Periodically log heap stats so a slow leak or fragmentation trend is
-    // visible in the log history before it can exhaust memory and crash.
-    heap_monitor_start();
+    // visible in the log history before it can exhaust memory and crash, and
+    // publish the device diagnostics to Home Assistant.
+    device_diagnostics_start();
 
     confirm_ota_image_when_stable();
 }

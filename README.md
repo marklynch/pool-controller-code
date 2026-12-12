@@ -99,6 +99,17 @@ Home Assistant is the main interface to the device. Point it at your MQTT broker
 
 The device publishes Home Assistant MQTT discovery configs on every connect, so the entities appear by themselves — no YAML. You'll get the pool's temperatures, channels, lights, heaters, valves and chlorinator readings, plus buttons for reboot, firmware update and entity reset.
 
+The device also reports on its own health, in the **Diagnostic** section of the device page:
+
+| Entity | What it shows |
+|--------|---------------|
+| **System: Last Boot** | When the device last started, shown as e.g. "3 days ago". Appears once the device has the time from NTP |
+| **System: WiFi Signal** | The signal strength of the WiFi connection, in dBm |
+| **System: Free Heap** | Free memory, in bytes |
+| **System: Min Free Heap** | The lowest free memory since boot. One that keeps falling over days points to a memory leak |
+
+The signal and memory figures are updated every 5 minutes. With them in Home Assistant you can graph their history, or set up an alert on an unexpected reboot or a weak signal.
+
 Two things are worth doing next:
 
 - Enter wattages for your equipment so the power and energy sensors come to life — see [Power and Energy Monitoring](#power-and-energy-monitoring).

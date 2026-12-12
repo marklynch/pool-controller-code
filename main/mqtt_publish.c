@@ -686,6 +686,31 @@ void mqtt_publish_system_energy(double energy_kwh)
     }
 }
 
+void mqtt_publish_device_diagnostics(int rssi, uint32_t free_heap, uint32_t min_free_heap)
+{
+    char topic[MQTT_TOPIC_MAX];
+    mqtt_topic(topic, sizeof(topic), "system/diagnostics/state");
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddNumberToObject(root, "wifi_rssi", rssi);
+    cJSON_AddNumberToObject(root, "free_heap", free_heap);
+    cJSON_AddNumberToObject(root, "min_free_heap", min_free_heap);
+    char *payload = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+
+    if (payload) {
+        mqtt_publish(topic, payload, 0, true);
+        cJSON_free(payload);
+    }
+}
+
+esp_err_t mqtt_publish_last_boot(const char *iso_timestamp)
+{
+    char topic[MQTT_TOPIC_MAX];
+    mqtt_topic(topic, sizeof(topic), "system/last_boot/state");
+    return mqtt_publish(topic, iso_timestamp, 1, true);
+}
+
 void mqtt_publish_channel_energy(uint8_t channel_id, double energy_kwh)
 {
     if (channel_id < 1 || channel_id > MAX_CHANNELS) {

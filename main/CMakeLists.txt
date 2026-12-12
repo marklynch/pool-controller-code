@@ -26,7 +26,7 @@ idf_component_register(
         "channel_energy.c"
         "unknown_buffer.c"
         "dns_server.c"
-        "heap_monitor.c"
+        "device_diagnostics.c"
         "firmware_update.c"
         "firmware_version.c"
         "usage_report.c"

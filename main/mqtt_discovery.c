@@ -1595,6 +1595,71 @@ static void publish_ha_reset_discovery(void)
     entity_finish(root, "button", uid, "ha_reset");
 }
 
+// The device's own health, in the Diagnostic section of the device page. The
+// last boot is a timestamp rather than a counting uptime: HA shows it as
+// "3 days ago" and keeps that current itself, where an uptime sensor would
+// need republishing every few seconds and fill the recorder for nothing.
+static void publish_device_diagnostics_discovery(void)
+{
+    char state_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "system/diagnostics/state");
+
+    {
+        char boot_topic[MQTT_TOPIC_MAX];
+        mqtt_topic(boot_topic, sizeof(boot_topic), "system/last_boot/state");
+
+        char uid[80];
+        entity_uid(uid, sizeof(uid), "last_boot");
+
+        cJSON *root = entity_begin("System: Last Boot");
+        cJSON_AddStringToObject(root, "device_class", "timestamp");
+        cJSON_AddStringToObject(root, "state_topic", boot_topic);
+        cJSON_AddStringToObject(root, "entity_category", "diagnostic");
+        entity_finish(root, "sensor", uid, "last_boot");
+    }
+
+    {
+        char uid[80];
+        entity_uid(uid, sizeof(uid), "wifi_rssi");
+
+        cJSON *root = entity_begin("System: WiFi Signal");
+        cJSON_AddStringToObject(root, "device_class", "signal_strength");
+        cJSON_AddStringToObject(root, "state_class", "measurement");
+        cJSON_AddStringToObject(root, "unit_of_measurement", "dBm");
+        cJSON_AddStringToObject(root, "state_topic", state_topic);
+        cJSON_AddStringToObject(root, "value_template", "{{ value_json.wifi_rssi }}");
+        cJSON_AddStringToObject(root, "entity_category", "diagnostic");
+        entity_finish(root, "sensor", uid, "wifi_signal");
+    }
+
+    // Free heap now, and its low-water mark since boot: the better leak
+    // indicator, as it doesn't depend on when the sample happens to be taken
+    static const struct {
+        const char *name, *role, *field;
+    } HEAP_SENSORS[] = {
+        {"System: Free Heap",     "free_heap",     "free_heap"},
+        {"System: Min Free Heap", "min_free_heap", "min_free_heap"},
+    };
+    for (size_t i = 0; i < sizeof(HEAP_SENSORS) / sizeof(HEAP_SENSORS[0]); i++) {
+        char uid[80];
+        entity_uid(uid, sizeof(uid), "%s", HEAP_SENSORS[i].role);
+
+        char value_template[48];
+        snprintf(value_template, sizeof(value_template), "{{ value_json.%s }}",
+                 HEAP_SENSORS[i].field);
+
+        cJSON *root = entity_begin(HEAP_SENSORS[i].name);
+        cJSON_AddStringToObject(root, "device_class", "data_size");
+        cJSON_AddStringToObject(root, "state_class", "measurement");
+        cJSON_AddStringToObject(root, "unit_of_measurement", "B");
+        cJSON_AddStringToObject(root, "icon", "mdi:memory");
+        cJSON_AddStringToObject(root, "state_topic", state_topic);
+        cJSON_AddStringToObject(root, "value_template", value_template);
+        cJSON_AddStringToObject(root, "entity_category", "diagnostic");
+        entity_finish(root, "sensor", uid, "%s", HEAP_SENSORS[i].role);
+    }
+}
+
 void mqtt_publish_update_discovery_single(void)
 {
     publish_update_discovery();
@@ -1647,6 +1712,10 @@ void mqtt_publish_discovery(void)
     // Reboot and HA-entity-reset buttons
     publish_reboot_discovery();
     publish_ha_reset_discovery();
+
+    // Device diagnostics (last boot, WiFi signal, heap); their states come
+    // from the device_diagnostics task, woken on connect
+    publish_device_diagnostics_discovery();
 
     // Note: Channels and lights are NOT published here.
     // They are published individually when first configured (see mqtt_publish.c)
