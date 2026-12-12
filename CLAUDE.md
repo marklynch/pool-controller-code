@@ -15,7 +15,7 @@ idf.py flash monitor  # Build, flash, and monitor serial output
 idf.py fullclean      # Clean build
 ```
 
-Requires ESP-IDF v5.5+ with environment sourced (`. $IDF_PATH/export.sh`).
+Requires ESP-IDF v5.5.5+ (the Debug Log WebSocket needs its handshake callbacks) with environment sourced (`. $IDF_PATH/export.sh`).
 
 ## Architecture
 

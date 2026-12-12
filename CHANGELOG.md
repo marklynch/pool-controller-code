@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added a GitHub Actions workflow that generates an SBOM of the firmware (ESP-IDF, its bundled libraries and the managed components) with Espressif's esp-idf-sbom and checks it for known CVEs, weekly and whenever the dependencies or build configuration change. CVEs reviewed and found not to affect the firmware are recorded, with the reason, in an OpenVEX file (`.github/sbom-vex.json`): four in cJSON 1.7.19, in functions the firmware doesn't use or needing input it can't receive
 ### Changed
 - Changed a batch of small internal cleanups: removed the TCP bridge's unused stop code and an unused buffer size, made the shared name tables read-only (moving them from RAM to flash), declared the light color table once, used the configured device name in Home Assistant discovery, relabelled CMD `0x3A` as Register Write / Control, and fixed stale comments
+- Changed the minimum ESP-IDF version for building the firmware to 5.5.5. From 5.5.5 the HTTP server answers the WebSocket handshake itself, so the Debug log page's origin check and viewer registration now run in its pre- and post-handshake callbacks, which `sdkconfig.defaults` turns on. A build without them fails rather than producing a Debug log that never shows anything
 ### Fixed
 - Fixed hex frames sent from the Debug log page or the TCP bridge being cut off without a word past 256 bytes, and a `+` sign being accepted as part of a hex byte: both are now rejected with an error
 ### Removed
