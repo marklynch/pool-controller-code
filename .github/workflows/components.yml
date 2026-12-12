@@ -46,7 +46,7 @@ jobs:
       actions: write        # start Build & Release and the SBOM scan on it
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       # Keep esp_idf_version in step with build.yml: the lock records the
       # IDF version, so another version would change the lock by itself.
@@ -126,7 +126,7 @@ jobs:
       issues: write  # open an issue for a new release
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Check for a newer ESP-IDF patch release
         env:
