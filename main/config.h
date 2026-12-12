@@ -203,6 +203,10 @@
 #define MUTEX_TIMEOUT_MS               100     // Timeout for acquiring mutexes
 #define TASK_DELAY_MS                  1000    // Standard task delay
 
+// Device diagnostics (heap log + HA diagnostic sensors)
+#define DIAGNOSTICS_TASK_STACK         4096    // The logging path plus cJSON and an MQTT publish
+#define DIAGNOSTICS_TASK_PRIORITY      1       // Never time-critical
+
 // OTA Update
 #define OTA_REBOOT_DELAY_MS            2000    // Delay before reboot after OTA
 #define OTA_UPLOAD_TIMEOUT_MS          120000  // 2 minutes max for OTA upload

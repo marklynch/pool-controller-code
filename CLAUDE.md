@@ -43,12 +43,13 @@ Requires ESP-IDF v5.5.5+ (the Debug Log WebSocket needs its handshake callbacks)
 - **firmware_update.c/.h**: GitHub release checker + pull-based OTA. Periodically reads the repo's recent release tags from the streamed `releases.atom` feed (latest + prior versions), compares the newest against the running build, and can install any tracked release's update binary over HTTPS (`esp_https_ota`). Exposes status + the version list to the web UI and the Home Assistant `update` entity. All checks run in its check task; the web and HA buttons only wake it (`firmware_update_request_check`). The periodic check can be turned off (NVS `fw_update/auto_check`), but the task keeps its schedule for the usage ping
 - **firmware_version.c/.h**: Version tag parsing and ordering (`v1.22.1 < v2.0.0-rc1 < v2.0.0`, `git describe` suffixes ignored) and the choice of release to offer: the newest stable one, or for an installed release candidate the newest release not older than it. Pure C, host-tested
 - **usage_report.c/.h**: Anonymous usage ping (`POST {"id","v"}` to `USAGE_REPORT_URL`), sent from the `firmware_update` check task on its fixed schedule only (shortly after boot, then every 12 h, whether or not automatic release checks are on) — never on a requested "check now". The install ID is 8 random bytes in NVS (`usage/id`), never derived from the MAC or serial. On by default; the enabled flag (`usage/enabled`) is set from the update page. Opting out sets `usage/del_pending`, and the check task (woken via `firmware_update_wake`) sends `DELETE USAGE_REPORT_URL/<id>` until the server confirms; the ID is kept. Pings are fire-and-forget: no retries, failures logged at debug level. The Cloudflare Worker + D1 backend (serving `api.poolcontrol.io`) lives in `api/`
+- **system_clock.h**: `clock_is_set()`, whether a `time()` reading is a real wall-clock time (NTP has set the clock since boot); use it rather than comparing against an epoch yourself
 - **nvs_settings.c/.h**: Single-u8 NVS settings helpers (`nvs_settings_get_u8`, `nvs_settings_set_u8`), for modules that persist a flag in their own namespace
 - **web_handlers.c/.h**: HTTP server endpoints (status, provisioning, MQTT config) and the web UI pages. Every page goes through `send_page_start`/`send_page_end` (shell plus the grouped sidebar from `NAV_ITEMS`); chunks go out via `send_str`, which skips empty strings since a zero-length chunk ends the response, and JSON replies via `send_json`. Styling builds on Oat (`static/oat.min.css`) with the project theme, light/dark tokens and icon masks in `static/app.css`; helpers shared by pages live in `static/app.js` (alerts, restart confirmation and countdown (`confirmRestart`, `restartReload`, used by every action that restarts the device), settings switches, date and download-name formatting, message and resync summaries); put anything a second page needs there rather than in a page's own script. Each page's own script is a file of its own, `static/<page>.js`, listed in `PAGE_SCRIPTS` and `main/CMakeLists.txt` and linked by `send_page_script`, which passes it any `config.h` values as `data-` attributes (read from `document.currentScript.dataset`). All of them are linked with `?v=<ELF hash>` so a new build is never served a cached older copy
 - **web_log.c/.h**: Live log feed for the web UI's Debug Log page (`/log_view`). The log vprintf hook (in `tcp_bridge.c`) copies each formatted line into a fixed ring buffer, without blocking, while a viewer is connected. A sender task batches the lines to the `/ws/log` WebSocket clients via `httpd_queue_work`, and also transmits `TX <hex>` frames the page sends (queued from the WS handler so a slow bus send never stalls httpd). Connections from a foreign `Origin` are rejected. The capture itself lives only in the browser
 - **web_origin.c/.h**: Cross-site request check for every POST and the `/ws/log` handshake. A request with an `Origin` must be same-origin, and its `Host` must be an IP address or this device's `<mdns-hostname>.local` (any host while the rescue portal is up); requests without `Origin` (scripts, tools) pass. POSTs are registered from the `POST_ROUTES` table in `web_handlers.c` behind `post_guard`, so add new POST endpoints there. Host-tested
 - **led_helper.c/.h**: WS2812 LED control for status indication
-- **heap_monitor.c/.h**: Low-priority task that periodically logs heap stats (free, min-free watermark, largest block) for leak/fragmentation diagnostics
+- **device_diagnostics.c/.h**: Low-priority task that logs heap stats (free, min-free watermark, largest block) every 5 minutes for leak/fragmentation diagnostics, and publishes the Home Assistant diagnostic sensors (WiFi signal, free and min-free heap, last boot time). Woken early by `device_diagnostics_wake()` on each MQTT connect and NTP sync; the last boot time is published once per MQTT connection, once NTP has set the clock
 
 ### Key Components
 
@@ -105,6 +106,7 @@ main.c
   │     ├─> firmware_version (parse the running version)
   │     └─> bus (send CMD 0x0A)
   ├─> mqtt_poolclient (MQTT connection)
+  │     ├─> device_diagnostics (wake it to publish on connect)
   │     ├─> mqtt_discovery (Home Assistant integration)
   │     ├─> mqtt_commands (subscribe to and handle MQTT commands)
   │     │     ├─> mqtt_topic (format and match command topics)
@@ -126,5 +128,6 @@ main.c
   │           ├─> web_origin (cross-site check on the handshake)
   │           └─> bus (send hex frames typed into the Debug Log page)
   ├─> led_helper (status LED)
-  └─> heap_monitor (periodic heap-stats logging)
+  └─> device_diagnostics (heap-stats logging, HA diagnostic sensors)
+        └─> mqtt_publish (publish the diagnostic states)
 ```

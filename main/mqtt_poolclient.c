@@ -14,6 +14,7 @@
 #include <mqtt_client.h>
 
 // Local headers
+#include "device_diagnostics.h"
 #include "device_serial.h"
 #include "mqtt_discovery.h"
 #include "mqtt_publish.h"
@@ -193,6 +194,10 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
         // Publish current firmware-update state so the HA update entity
         // reflects any check that ran before MQTT connected.
         firmware_update_publish_mqtt_state();
+
+        // Publish the device diagnostics now, rather than at their next
+        // periodic run, now that their discovery is out.
+        device_diagnostics_wake();
 
         break;
 

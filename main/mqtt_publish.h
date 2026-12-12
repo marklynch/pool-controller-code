@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "esp_err.h"
 #include "pool_state.h"
 
 // Publishers skip what they last sent, and only send an entity's discovery
@@ -64,6 +65,16 @@ void mqtt_publish_system_power(void);
 // Publish the system baseline's cumulative energy (kWh) to
 // pool/<id>/system/energy/state. Called by channel_energy's accumulator task.
 void mqtt_publish_system_energy(double energy_kwh);
+
+// Publish the device's WiFi signal (dBm), free heap and minimum free heap
+// since boot (bytes) to pool/<id>/system/diagnostics/state. Called by the
+// device_diagnostics task.
+void mqtt_publish_device_diagnostics(int rssi, uint32_t free_heap, uint32_t min_free_heap);
+
+// Publish the boot time, an ISO 8601 timestamp, to
+// pool/<id>/system/last_boot/state (retained). Called by the device_diagnostics
+// task once per MQTT connection, once NTP has set the clock.
+esp_err_t mqtt_publish_last_boot(const char *iso_timestamp);
 
 // Publish light zone state (1-4) from pool state
 void mqtt_publish_light(const pool_state_t *current_state, uint8_t zone);

@@ -14,6 +14,7 @@
 #include "web_log.h"
 #include "web_origin.h"
 #include "tcp_bridge.h"
+#include "system_clock.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_timer.h"
@@ -1230,7 +1231,7 @@ static esp_err_t status_get_handler(httpd_req_t *req)
 
     time_t now = time(NULL);
     char time_str[32];
-    if (now < 1000000000) {
+    if (!clock_is_set(now)) {
         snprintf(time_str, sizeof(time_str), "NTP not synced");
     } else {
         struct tm *tm_info = gmtime(&now);
