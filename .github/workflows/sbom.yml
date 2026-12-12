@@ -13,6 +13,11 @@ name: SBOM & vulnerability scan
 # The NVD rate-limits anonymous queries. An NVDAPIKEY repository secret
 # (free from https://nvd.nist.gov/developers/request-an-api-key) speeds the
 # scan up about 10x; without it the scan still works, just slower.
+#
+# .github/sbom-vex.json (OpenVEX) records CVEs reviewed and found not to
+# affect this firmware, with the reason for each; the check reports them as
+# excluded instead of failing. Each statement names the package version it
+# was reviewed against, so it stops applying when that package is upgraded.
 on:
   push:
     branches: [main]
@@ -23,6 +28,7 @@ on:
       - 'CMakeLists.txt'
       - 'main/CMakeLists.txt'
       - '.github/workflows/sbom.yml'
+      - '.github/sbom-vex.json'
   pull_request:
     branches: [main]
     paths:
@@ -32,6 +38,7 @@ on:
       - 'CMakeLists.txt'
       - 'main/CMakeLists.txt'
       - '.github/workflows/sbom.yml'
+      - '.github/sbom-vex.json'
   schedule:
     - cron: '23 5 * * 1'
   workflow_dispatch:
@@ -70,7 +77,7 @@ jobs:
             esp-idf-sbom --no-progress --no-color create
             -o build/pool-controller.spdx build/project_description.json &&
             { esp-idf-sbom --no-progress --no-color check build/pool-controller.spdx
-            --format markdown -o build/sbom-report.md;
+            --vex .github/sbom-vex.json --format markdown -o build/sbom-report.md;
             echo $? > build/sbom-check-status; }
 
       - name: Publish report
