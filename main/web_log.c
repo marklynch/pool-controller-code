@@ -225,21 +225,33 @@ static void web_log_sender_task(void *arg)
 // ======================================================
 // WebSocket endpoint
 // ======================================================
+// httpd (ESP-IDF 5.5.5 on) answers the handshake itself and no longer passes
+// it to the URI handler, so the origin check and viewer registration run in
+// its handshake callbacks. Without them the check would be skipped and no
+// viewer registered, so a build without either option fails here.
+
+#if !defined(CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT) || !defined(CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT)
+#error "/ws/log needs CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT and CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT (ESP-IDF 5.5.5+, see sdkconfig.defaults)"
+#endif
+
+// Before the 101 response: WebSockets are exempt from the same-origin policy,
+// so without this any web page open on the LAN could read the log and write
+// to the bus. Failing refuses the handshake and closes the session.
+static esp_err_t ws_log_pre_handshake(httpd_req_t *req)
+{
+    return web_origin_request_allowed(req) ? ESP_OK : ESP_FAIL;
+}
+
+// After the 101 response: register this socket as a viewer
+static esp_err_t ws_log_post_handshake(httpd_req_t *req)
+{
+    add_client(httpd_req_to_sockfd(req));
+    ESP_LOGI(TAG, "Log viewer connected (%d open)", s_num_clients);
+    return ESP_OK;
+}
 
 static esp_err_t ws_log_handler(httpd_req_t *req)
 {
-    if (req->method == HTTP_GET) {
-        // WebSockets are exempt from the same-origin policy, so without this
-        // any web page open on the LAN could read the log and write to the bus
-        if (!web_origin_request_allowed(req)) {
-            return ESP_FAIL;  // Closes the session
-        }
-        // Handshake complete — register this socket as a viewer
-        add_client(httpd_req_to_sockfd(req));
-        ESP_LOGI(TAG, "Log viewer connected (%d open)", s_num_clients);
-        return ESP_OK;
-    }
-
     // Frames from the page: a periodic keepalive (so httpd's LRU purge doesn't
     // pick this long-lived socket), or "TX <hex>" to send a frame to the bus.
     httpd_ws_frame_t frame = {0};
@@ -275,6 +287,8 @@ static const httpd_uri_t ws_log_uri = {
     .method       = HTTP_GET,
     .handler      = ws_log_handler,
     .is_websocket = true,
+    .ws_pre_handshake_cb  = ws_log_pre_handshake,
+    .ws_post_handshake_cb = ws_log_post_handshake,
 };
 
 // ======================================================

@@ -4,7 +4,7 @@
   )
   [![Release](https://img.shields.io/github/v/release/marklynch/pool-controller-code)](https://github.com/marklynch/pool-controller-code/releases)
   [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-  [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5+-red)](https://github.com/espressif/esp-idf)
+  [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5.5+-red)](https://github.com/espressif/esp-idf)
   [![Platform](https://img.shields.io/badge/platform-ESP32--C6-blue)](https://core-electronics.com.au/esp32-c6-mini-development-board-wifi6-bluetooth5.html)
 
 Code to listen on and control a Connect 10 pool controller.  I created it as a learning project and happy to collaborate with people who find it useful.
@@ -415,7 +415,7 @@ Each box in the diagram is a module in `main/`, named after it — `bus.c`, `mes
 
 ### Building and flashing
 
-This project uses ESP-IDF v5.5+ with the environment sourced (`. $IDF_PATH/export.sh`).
+This project uses ESP-IDF v5.5.5+ with the environment sourced (`. $IDF_PATH/export.sh`).
 
 ```bash
 idf.py build          # Build the project
