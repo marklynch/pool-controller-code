@@ -39,11 +39,11 @@
       });
   }
 
-  $('wifiForm').onsubmit = function (e) {
+  $('wifiForm').addEventListener('submit', function (e) {
     e.preventDefault();
     const ssid = $('ssid').value;
     const pass = $('password').value;
-    if (!confirmRestart('Connect to ' + ssid + '?')) return false;
+    if (!confirmRestart('Connect to ' + ssid + '?')) return;
     const st = $('status');
     showAlert(st, 'Saving\u2026');
     // The device comes back on the chosen network, likely at a new
@@ -64,8 +64,7 @@
       .catch(e => {
         showStatus('Error: ' + e.message, true);
       });
-    return false;
-  };
+  });
 
   $('retryScan').addEventListener('click', scanWiFi);
   scanWiFi();
