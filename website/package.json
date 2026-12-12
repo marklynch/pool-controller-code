@@ -3,7 +3,7 @@
   "private": true,
   "description": "Build and deploy dependencies of the poolcontrol.io site. Pinned exactly; Dependabot proposes upgrades, and package-lock.json holds the integrity hash npm ci verifies.",
   "dependencies": {
-    "esp-web-tools": "10.4.0"
+    "esp-web-tools": "10.5.2"
   },
   "devDependencies": {
     "wrangler": "4.172.1"
