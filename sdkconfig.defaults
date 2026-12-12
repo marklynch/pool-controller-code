@@ -27,6 +27,9 @@ CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
 
 # mDNS
 CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
+# We only advertise, never browse: drops the browser and cache code and the
+# mdns task's 1 s cache wakeup
+CONFIG_MDNS_ENABLE_BROWSE=n
 
 # WiFi - 802.11k/v so a mesh (e.g. eero) can steer the client between nodes
 CONFIG_ESP_WIFI_11KV_SUPPORT=y
