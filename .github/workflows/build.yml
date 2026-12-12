@@ -8,23 +8,31 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Read-only by default, so a PR's build can't write to the repo; only the
+# release job, which runs for v* tags alone, can.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
+      # Context values reach the script through env, not spliced into it.
       - name: Determine version
         id: ver
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            VERSION="${{ github.ref_name }}"
+          if [ "$REF_TYPE" = "tag" ]; then
+            VERSION="$REF_NAME"
           else
             VERSION=$(git describe --always --tags 2>/dev/null || echo unknown)
           fi
@@ -33,20 +41,24 @@ jobs:
       # Pin an exact ESP-IDF release: the plain v5.5 image tag is 5.5.0 and
       # never moves. Keep sbom.yml and components.yml on the same version.
       - name: Build firmware
-        uses: espressif/esp-idf-ci-action@v1
+        uses: espressif/esp-idf-ci-action@e6f5c74232b1ccd4c97ed641f1e48553853f1fd5  # v1.2.0
+        env:
+          PROJECT_VER: ${{ steps.ver.outputs.version }}
         with:
           esp_idf_version: v5.5.6
           target: esp32c6
           path: '.'
-          command: PROJECT_VER="${{ steps.ver.outputs.version }}" idf.py build
+          extra_docker_args: -e PROJECT_VER
+          command: idf.py build
 
       - name: Install esptool
         run: pip install esptool
 
       - name: Stage release artifacts
         working-directory: build
+        env:
+          VER: ${{ steps.ver.outputs.version }}
         run: |
-          VER="${{ steps.ver.outputs.version }}"
           mkdir -p ../artifacts
           cp pool-controller.bin "../artifacts/pool-controller-update-${VER}.bin"
           esptool.py --chip esp32c6 merge_bin \
@@ -60,19 +72,33 @@ jobs:
           path: artifacts/*.bin
           if-no-files-found: error
 
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # create and publish the release
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Download the build
+        uses: actions/download-artifact@v8
+        with:
+          name: pool-controller-${{ needs.build.outputs.version }}
+          path: artifacts
+
       - name: Create draft release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60  # v3.0.5
         with:
           draft: true
           files: |
-            artifacts/pool-controller-update-${{ steps.ver.outputs.version }}.bin
-            artifacts/pool-controller-full-${{ steps.ver.outputs.version }}.bin
+            artifacts/pool-controller-update-${{ env.VERSION }}.bin
+            artifacts/pool-controller-full-${{ env.VERSION }}.bin
           generate_release_notes: true
           fail_on_unmatched_files: true
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release edit "${{ steps.ver.outputs.version }}" --draft=false --repo "${{ github.repository }}"
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh release edit "$VERSION" --draft=false --repo "$REPO"
