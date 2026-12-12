@@ -1,0 +1,87 @@
+name: Fuzz the decoder
+
+# Runs the libFuzzer harnesses in test/fuzz/ with AddressSanitizer and UBSan:
+# fuzz_decoder (frames repaired to be valid, so every input reaches a
+# handler) and fuzz_bus (raw bytes through the framing layer and the
+# decoder). See docs/testing.md, "Fuzzing".
+#
+# On a PR or push that touches the decoder, the framing layer or the
+# harnesses: 2 minutes per harness. Weekly: 15 minutes per harness, which
+# reaches deeper. The corpus each run builds up is cached and restored by
+# the next, so runs carry on where the last one stopped rather than starting
+# again from the seeds. A finding fails the run; the input that caused it is
+# uploaded as an artifact, and reproduces with
+#     test/fuzz/out/build/fuzz_<harness> <file>
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'main/message_decoder.c'
+      - 'main/message_decoder.h'
+      - 'main/framing.c'
+      - 'main/framing.h'
+      - 'main/pool_state.h'
+      - 'main/lighting_colors.c'
+      - 'main/channel_states.c'
+      - 'main/filter_pump_type.c'
+      - 'main/pump_telemetry.c'
+      - 'test/fuzz/**'
+      - 'test/decoder_mocks.c'
+      - 'test/samples/**'
+      - '.github/workflows/fuzz.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'main/message_decoder.c'
+      - 'main/message_decoder.h'
+      - 'main/framing.c'
+      - 'main/framing.h'
+      - 'main/pool_state.h'
+      - 'main/lighting_colors.c'
+      - 'main/channel_states.c'
+      - 'main/filter_pump_type.c'
+      - 'main/pump_telemetry.c'
+      - 'test/fuzz/**'
+      - 'test/decoder_mocks.c'
+      - 'test/samples/**'
+      - '.github/workflows/fuzz.yml'
+  schedule:
+    - cron: '11 6 * * 5'  # Fridays, 06:11 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Each run saves its corpus under a new key; the newest earlier one is
+      # restored. A PR reads main's corpus but saves to its own branch scope.
+      - name: Restore the corpus
+        uses: actions/cache@v6
+        with:
+          path: test/fuzz/out/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+
+      # The runner's clang includes libFuzzer.
+      - name: Fuzz
+        env:
+          SECONDS_PER_HARNESS: ${{ github.event_name == 'schedule' && '900' || '120' }}
+        run: test/fuzz/run_fuzz.sh "$SECONDS_PER_HARNESS"
+
+      - name: Upload findings
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-findings
+          path: test/fuzz/out/findings/
+          if-no-files-found: ignore
