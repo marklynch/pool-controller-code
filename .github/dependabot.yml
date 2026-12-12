@@ -3,7 +3,8 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
+      day: "friday"
     groups:
       github-actions:
         patterns:
@@ -19,7 +20,8 @@ updates:
       - "/api"
       - "/website"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
+      day: "friday"
     groups:
       npm-tooling:
         patterns:
