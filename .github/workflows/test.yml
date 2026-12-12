@@ -3,6 +3,9 @@ name: Host tests
 on:
   push:
   pull_request:
+  # components.yml starts it on the PRs it opens, whose pushes trigger no
+  # workflows
+  workflow_dispatch:
 
 permissions:
   contents: read

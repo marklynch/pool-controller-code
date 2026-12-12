@@ -492,7 +492,7 @@ esp-idf-sbom check --vex .github/sbom-vex.json build/pool-controller.spdx
 
 ### Component updates
 
-Dependabot doesn't read `main/idf_component.yml`, so `.github/workflows/components.yml` keeps the ESP-IDF managed components current. Weekly on Fridays, and on demand from the Actions tab, it runs `idf.py update-dependencies`. If `dependencies.lock` changes, it builds the firmware with the new lock and, if that succeeds, opens or updates a PR from the `deps/esp-components` branch listing the version changes. It then starts Build & Release and the SBOM scan on that branch, because a PR opened by GitHub Actions doesn't trigger them itself. Only versions within the manifest's caret ranges are picked up; a new major version is a manual change.
+Dependabot doesn't read `main/idf_component.yml`, so `.github/workflows/components.yml` keeps the ESP-IDF managed components current. Weekly on Fridays, and on demand from the Actions tab, it runs `idf.py update-dependencies`. If `dependencies.lock` changes, it builds the firmware with the new lock and, if that succeeds, opens or updates a PR from the `deps/esp-components` branch listing the version changes. It then starts Build & Release, the host tests, CodeQL and the SBOM scan on that branch, because a PR opened by GitHub Actions doesn't trigger them itself. Only versions within the manifest's caret ranges are picked up; a new major version is a manual change.
 
 The same workflow checks for a newer patch release in the ESP-IDF series that `build.yml` builds with, and opens an issue when there is one, saying whether CI's Docker image for it is published yet. It also warns when `build.yml`, `sbom.yml` and `components.yml` name different ESP-IDF versions.
 
