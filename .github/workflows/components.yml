@@ -53,7 +53,7 @@ jobs:
       # The build runs only when the lock changed (no git needed in the
       # container: the lock is compared with a copy taken before).
       - name: Update components, and build if the lock changed
-        uses: espressif/esp-idf-ci-action@v1
+        uses: espressif/esp-idf-ci-action@e6f5c74232b1ccd4c97ed641f1e48553853f1fd5  # v1.2.0
         with:
           esp_idf_version: v5.5.6
           target: esp32c6

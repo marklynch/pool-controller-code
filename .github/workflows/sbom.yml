@@ -63,7 +63,7 @@ jobs:
       # ships. The check's exit status is saved rather than failing here, so
       # the report is still published below.
       - name: Build firmware and scan SBOM
-        uses: espressif/esp-idf-ci-action@v1
+        uses: espressif/esp-idf-ci-action@e6f5c74232b1ccd4c97ed641f1e48553853f1fd5  # v1.2.0
         env:
           NVDAPIKEY: ${{ secrets.NVDAPIKEY }}
         with:

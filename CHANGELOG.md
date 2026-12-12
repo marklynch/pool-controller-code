@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 ### Deprecated
 ### Security
+- Hardened the GitHub Actions workflows: the third-party actions (`espressif/esp-idf-ci-action`, `cloudflare/wrangler-action`, `softprops/action-gh-release`) are pinned to commit SHAs, so a moved tag can't change code that runs with the repository's token or the Cloudflare secrets; publishing a release moves into its own job, the only one with write access, so PR builds run with a read-only token; the host-test workflow declares read-only permissions; and the build passes the tag name to its scripts through the environment rather than splicing it in
 - Changed release builds to use ESP-IDF v5.5.6. They had been built on 5.5.0 (the `v5.5` image tag never moves past it), whose mbedTLS 3.6.3 has known CVEs, some critical; the new SBOM scan found this
 
 ## [2.3.0] - 2026-12-11

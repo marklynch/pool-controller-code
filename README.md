@@ -465,6 +465,12 @@ The published release appears at `https://github.com/marklynch/pool-controller-c
 
 To re-test the workflow without cutting a real release, run it manually from the Actions tab (Build & Release → Run workflow). Manual runs build the firmware and upload it as a workflow artifact but do not create a GitHub Release.
 
+Steps 2–4 run in a separate `release` job, which runs only for `v*` tags and downloads the build job's artifact. It is the only job with write access to the repository: builds of PRs and branches get a read-only token.
+
+### Workflow security
+
+Every workflow sets its own `permissions:`, read-only unless a job needs more, and grants write access per job (the release job, and the component update workflow's two jobs, which open PRs and issues). Third-party actions are pinned to a full commit SHA, with the release it matches in a comment, so a moved tag can't change what runs with the repository's token or the Cloudflare secrets; Dependabot's weekly GitHub Actions updates bump the SHA and the comment together. Actions from GitHub (`actions/*`) are referenced by major version. Context values such as the tag name reach `run:` scripts through `env:`, never spliced into the script.
+
 ### Vulnerability scanning
 
 `.github/workflows/sbom.yml` builds the firmware and uses Espressif's [esp-idf-sbom](https://github.com/espressif/esp-idf-sbom) to generate an SPDX SBOM of everything linked into it: ESP-IDF and its bundled libraries (mbedTLS, lwIP, esp-mqtt and others) and the managed components in `dependencies.lock`. It then checks the SBOM against the NVD for known CVEs. It runs when the dependencies or the build configuration change, weekly (new CVEs are published against unchanged code), and on demand from the Actions tab. A run fails when the scan finds a vulnerability. The report is in the run summary, and the SBOM and report are in the run's artifacts. To scan faster, add a free NVD API key as an `NVDAPIKEY` repository secret.
