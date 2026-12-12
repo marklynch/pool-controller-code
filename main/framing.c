@@ -87,20 +87,28 @@ static bool is_secret_frame(const uint8_t *frame, int len)
 
 int framing_format_hex(const uint8_t *frame, int len, char *out, size_t out_size)
 {
+    return framing_format_hex_prefix(frame, len, len, out, out_size);
+}
+
+int framing_format_hex_prefix(const uint8_t *frame, int frame_len, int n,
+                              char *out, size_t out_size)
+{
     if (out_size == 0) {
         return 0;
     }
 
-    // The value runs up to the data checksum (len - 2), which is left visible
-    bool secret = is_secret_frame(frame, len);
+    // The value runs up to the data checksum (frame_len - 2), which is left
+    // visible. With no value byte among the n there is nothing to mask, and
+    // the bytes the check reads may not be there.
+    bool secret = n > FRAMING_SECRET_VALUE_OFFSET && is_secret_frame(frame, frame_len);
     size_t pos = 0;
-    for (int i = 0; i < len && pos + 3 < out_size; i++) {
-        if (secret && i >= FRAMING_SECRET_VALUE_OFFSET && i < len - 2) {
-            memcpy(&out[pos], "** ", 3);
+    for (int i = 0; i < n && pos + FRAMING_HEX_CHARS_PER_BYTE < out_size; i++) {
+        if (secret && i >= FRAMING_SECRET_VALUE_OFFSET && i < frame_len - 2) {
+            memcpy(&out[pos], "** ", FRAMING_HEX_CHARS_PER_BYTE);
         } else {
             snprintf(&out[pos], out_size - pos, "%02X ", frame[i]);
         }
-        pos += 3;
+        pos += FRAMING_HEX_CHARS_PER_BYTE;
     }
     out[pos] = '\0';
     return (int)pos;

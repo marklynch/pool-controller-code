@@ -7,6 +7,7 @@
 #include "message_decoder.h"
 #include "device_address.h"
 #include "unknown_buffer.h"
+#include "framing.h"
 #include "device_serial.h"
 #include "firmware_update.h"
 #include "firmware_version.h"
@@ -1855,7 +1856,7 @@ static esp_err_t unknown_msgs_json_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    char hex_buf[UNKNOWN_BUFFER_MAX_RAW_BYTES * 3 + 1];
+    char hex_buf[UNKNOWN_BUFFER_MAX_RAW_BYTES * FRAMING_HEX_CHARS_PER_BYTE + 1];
     for (int i = 0; i < count; i++) {
         const unknown_entry_t *e = &snap[i];
         cJSON *obj = cJSON_CreateObject();
@@ -1885,31 +1886,24 @@ static esp_err_t unknown_msgs_json_handler(httpd_req_t *req)
         snprintf(cmd_str, sizeof(cmd_str), "0x%02X", cmd);
         cJSON_AddStringToObject(obj, "cmd", cmd_str);
 
-        // Payload bytes (raw[10] to raw[raw_len-3]) as space-separated hex
-        // Cap at what was actually stored — raw[] only holds the first UNKNOWN_BUFFER_MAX_RAW_BYTES bytes.
-        int payload_start = 10;
-        int stored_len    = ((int)e->raw_len < UNKNOWN_BUFFER_MAX_RAW_BYTES) ? (int)e->raw_len : UNKNOWN_BUFFER_MAX_RAW_BYTES;
-        int payload_end   = ((int)e->raw_len - 2 < stored_len) ? (int)e->raw_len - 2 : stored_len;
-        int payload_len   = (payload_end > payload_start) ? (payload_end - payload_start) : 0;
-        if (payload_len > 0) {
-            int pos = 0;
-            for (int j = 0; j < payload_len; j++) {
-                pos += snprintf(hex_buf + pos, sizeof(hex_buf) - pos, "%02X ", e->raw[payload_start + j]);
-            }
-            if (pos > 0) hex_buf[pos - 1] = '\0';
-            cJSON_AddStringToObject(obj, "payload", hex_buf);
+        // The stored bytes as hex, secret values masked: raw[] holds only the
+        // first UNKNOWN_BUFFER_MAX_RAW_BYTES bytes of the frame. Every byte takes
+        // the same width, so the payload (raw[10] to raw[raw_len-3]) is a slice
+        // of it.
+        int stored_len  = MIN((int)e->raw_len, UNKNOWN_BUFFER_MAX_RAW_BYTES);
+        int hex_len     = framing_format_hex_prefix(e->raw, e->raw_len, stored_len,
+                                                    hex_buf, sizeof(hex_buf));
+        int payload_end = MIN((int)e->raw_len - 2, stored_len);
+        if (hex_len > 0) hex_buf[hex_len - 1] = '\0';
+        cJSON_AddStringToObject(obj, "raw", hex_buf);
+
+        if (payload_end > FRAMING_PAYLOAD_OFFSET &&
+            payload_end * FRAMING_HEX_CHARS_PER_BYTE <= hex_len) {
+            hex_buf[payload_end * FRAMING_HEX_CHARS_PER_BYTE - 1] = '\0';
+            cJSON_AddStringToObject(obj, "payload",
+                                    hex_buf + FRAMING_PAYLOAD_OFFSET * FRAMING_HEX_CHARS_PER_BYTE);
         } else {
             cJSON_AddStringToObject(obj, "payload", "");
-        }
-
-        // Raw frame bytes (capped at UNKNOWN_BUFFER_MAX_RAW_BYTES) as space-separated hex
-        {
-            int pos = 0;
-            for (int j = 0; j < stored_len; j++) {
-                pos += snprintf(hex_buf + pos, sizeof(hex_buf) - pos, "%02X ", e->raw[j]);
-            }
-            if (pos > 0) hex_buf[pos - 1] = '\0';
-            cJSON_AddStringToObject(obj, "raw", hex_buf);
         }
 
         cJSON_AddBoolToObject(obj,   "is_error",   e->is_error);

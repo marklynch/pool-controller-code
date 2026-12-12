@@ -74,12 +74,23 @@ framing_packet_type_t framing_classify_packet(uint8_t frame_type_hi, uint8_t fra
 #define FRAMING_SECRET_SLOT            0x07
 #define FRAMING_SECRET_VALUE_OFFSET    12    // First value byte, after register ID and slot
 
+// Each byte formats as "XX ": two hex digits and a space
+#define FRAMING_HEX_CHARS_PER_BYTE     3
+
 /**
  * Format a frame as space-separated hex ("02 00 50 ... 03 ") for logging,
  * writing secret value bytes (see FRAMING_SECRET_*) as "**". Writes whole
  * bytes only and always NUL-terminates; returns the string length.
  */
 int framing_format_hex(const uint8_t *frame, int len, char *out, size_t out_size);
+
+/**
+ * framing_format_hex() for the first n bytes of a frame frame_len bytes long,
+ * such as a frame stored cut short. Secret value bytes among them are masked
+ * as for the whole frame.
+ */
+int framing_format_hex_prefix(const uint8_t *frame, int frame_len, int n,
+                              char *out, size_t out_size);
 
 /**
  * Build a frame from this firmware (ADDR_SELF) to `dst` in `out`,
