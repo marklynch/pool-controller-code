@@ -11,9 +11,11 @@ name: ESP component updates
 # major bump usually changes the API, so it stays a manual change.
 #
 # A PR opened with GITHUB_TOKEN doesn't trigger other workflows, so the job
-# starts Build & Release and the SBOM scan on the PR branch itself
-# (workflow_dispatch is the one event GITHUB_TOKEN may trigger). Host tests
-# don't use the managed components, so they aren't needed for the PR.
+# starts Build & Release, the host tests, CodeQL and the SBOM scan on the PR
+# branch itself (workflow_dispatch is the one event GITHUB_TOKEN may
+# trigger). The host tests don't use the managed components, but they and
+# CodeQL's C analysis are required checks on main, so the PR can't merge
+# without them.
 #
 # esp-idf: checks for a newer patch release in the ESP-IDF series that
 # build.yml uses, and opens an issue for it rather than a PR: a bump changes
@@ -43,7 +45,7 @@ jobs:
     permissions:
       contents: write       # push the PR branch
       pull-requests: write  # open or update the PR
-      actions: write        # start Build & Release and the SBOM scan on it
+      actions: write        # start the PR's checks on it
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -93,7 +95,7 @@ jobs:
             join -a 1 -a 2 -e '(none)' -o 0,1.2,2.2 /tmp/before.txt /tmp/after.txt |
               awk '$2 != $3 { print "| `" $1 "` | " $2 " | " $3 " |" }'
             echo
-            echo "The firmware built with the new lock before this PR was opened. Build & Release and the SBOM scan are started on this branch by the workflow (a PR opened by GitHub Actions doesn't trigger them itself), so their results show on this commit."
+            echo "The firmware built with the new lock before this PR was opened. Build & Release, the host tests, CodeQL and the SBOM scan are started on this branch by the workflow (a PR opened by GitHub Actions doesn't trigger them itself), so their results show on this commit."
             echo
             echo "Read each component's changelog on https://components.espressif.com before merging, and flash-test changes to \`mdns\` or \`led_strip\` on a device."
           } > /tmp/pr-body.md
@@ -111,12 +113,14 @@ jobs:
           title: Update the ESP-IDF managed components
           body-path: /tmp/pr-body.md
 
-      - name: Start Build & Release and the SBOM scan on the PR branch
+      - name: Start the checks on the PR branch
         if: steps.pr.outputs.pull-request-operation == 'created' || steps.pr.outputs.pull-request-operation == 'updated'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh workflow run build.yml --ref "$BRANCH"
+          gh workflow run test.yml --ref "$BRANCH"
+          gh workflow run codeql.yml --ref "$BRANCH"
           gh workflow run sbom.yml --ref "$BRANCH"
 
   esp-idf:
