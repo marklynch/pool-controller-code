@@ -1,0 +1,101 @@
+name: CodeQL
+
+# Static analysis with GitHub's CodeQL; findings go to code scanning (the
+# Security tab) and are shown on the PR that introduces them.
+#
+# The firmware's C is analysed from a real build: the job runs in the
+# ESP-IDF image and CodeQL watches `idf.py build`, so it sees the ESP-IDF
+# headers, the generated sdkconfig.h and the compiler flags. ESP-IDF's own
+# sources are compiled too, but only files in this repo get alerts. The web
+# UI scripts, the API Worker and the site (JavaScript), the Python helpers
+# and the workflows themselves need no build.
+#
+# This replaces GitHub's "default setup" for code scanning, which can't build
+# ESP-IDF; leave that off, since while it is on, results from this workflow
+# are rejected.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '37 3 * * 5'  # Fridays, 03:37 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+# A newer push to the same PR supersedes a running analysis
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  firmware:
+    name: Analyze (c-cpp)
+    runs-on: ubuntu-latest
+    # Keep on the same ESP-IDF version as build.yml
+    container: espressif/idf:v5.5.6
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      IDF_TARGET: esp32c6
+      # Every compile has to reach the compiler for CodeQL to see it
+      IDF_CCACHE_ENABLE: '0'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The checkout belongs to another user than the container's root, and
+      # git refuses to work in it (CodeQL reads the commit and the PR's diff
+      # through git) unless told otherwise.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        with:
+          languages: c-cpp
+          build-mode: manual
+
+      # The job container doesn't run the image's entrypoint, so set up the
+      # ESP-IDF environment here
+      - name: Build firmware
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py build
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        with:
+          category: /language:c-cpp
+
+  no-build:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}

@@ -470,7 +470,11 @@ Steps 2–4 run in a separate `release` job, which runs only for `v*` tags and d
 
 ### Workflow security
 
-Every workflow sets its own `permissions:`, read-only unless a job needs more, and grants write access per job (the release job, and the component update workflow's two jobs, which open PRs and issues). Third-party actions are pinned to a full commit SHA, with the release it matches in a comment, so a moved tag can't change what runs with the repository's token or the Cloudflare secrets; Dependabot's weekly GitHub Actions updates bump the SHA and the comment together. Actions from GitHub (`actions/*`) are referenced by major version. Context values such as the tag name reach `run:` scripts through `env:`, never spliced into the script.
+Every workflow sets its own `permissions:`, read-only unless a job needs more, and grants write access per job (the release job, and the component update workflow's two jobs, which open PRs and issues). Every action, GitHub's own included, is pinned to a full commit SHA, with the release it matches in a comment, so a moved tag can't change what runs with the repository's token or the Cloudflare secrets; Dependabot's weekly GitHub Actions updates bump the SHA and the comment together. Context values such as the tag name reach `run:` scripts through `env:`, never spliced into the script.
+
+### Static analysis
+
+`.github/workflows/codeql.yml` runs GitHub's [CodeQL](https://codeql.github.com) on every PR and push to `main`, and weekly. The firmware's C is analysed from a real build: the job runs in the ESP-IDF image, the same version the release build uses, and CodeQL watches `idf.py build`. The JavaScript (web UI scripts, API Worker, site), the Python helpers and the workflows themselves are analysed without a build. Findings are in the Security tab under Code scanning, and on the PR that introduces them. Leave GitHub's code scanning "default setup" off: while it is on, results from this workflow are rejected.
 
 ### Vulnerability scanning
 
