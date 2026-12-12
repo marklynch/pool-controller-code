@@ -6,7 +6,8 @@ name: CodeQL
 # The firmware's C is analysed from a real build: the job runs in the
 # ESP-IDF image and CodeQL watches `idf.py build`, so it sees the ESP-IDF
 # headers, the generated sdkconfig.h and the compiler flags. ESP-IDF's own
-# sources are compiled too, but only files in this repo get alerts. The web
+# sources are compiled too, but only files in this repo get alerts, and
+# findings in the managed components are dropped before upload. The web
 # UI scripts, the API Worker and the site (JavaScript), the Python helpers
 # and the workflows themselves need no build.
 #
@@ -71,6 +72,34 @@ jobs:
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
         with:
+          category: /language:c-cpp
+          upload: never
+          output: sarif-results
+
+      # The managed components (led_strip, mdns) sit in the checkout, though
+      # not in git, so their findings would be raised as this repo's alerts.
+      # Drop them; they are Espressif's code, updated by components.yml.
+      - name: Drop findings in managed components
+        run: |
+          python3 - sarif-results/*.sarif <<'EOF'
+          import json, sys
+          for path in sys.argv[1:]:
+              with open(path) as f:
+                  sarif = json.load(f)
+              for run in sarif["runs"]:
+                  run["results"] = [
+                      r for r in run.get("results", [])
+                      if not r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+                          .startswith("managed_components/")
+                  ]
+              with open(path, "w") as f:
+                  json.dump(sarif, f)
+          EOF
+
+      - name: Upload results
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        with:
+          sarif_file: sarif-results
           category: /language:c-cpp
 
   no-build:
