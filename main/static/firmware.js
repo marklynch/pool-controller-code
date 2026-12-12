@@ -1,12 +1,12 @@
 // Firmware page (/update): update from a GitHub release, or upload a file.
 
-// ---- Update from GitHub ----
 (function () {
-  const s = document.getElementById('ghStatus');
-  const p = document.getElementById('ghProgress');
-  const vs = document.getElementById('ghVersion');
-  const bC = document.getElementById('ghCheck');
-  const bI = document.getElementById('ghInstall');
+  // ---- Update from GitHub ----
+  const s = $('ghStatus');
+  const p = $('ghProgress');
+  const vs = $('ghVersion');
+  const bC = $('ghCheck');
+  const bI = $('ghInstall');
   let polling = false;
   let last = '';
   let rebooting = false;
@@ -21,13 +21,12 @@
     if (vs.dataset.sig === sig) return;
     vs.dataset.sig = sig;
     vs.innerHTML = '';
-    (list || []).forEach(function (v, i) {
-      const o = document.createElement('option');
+    (list || []).forEach((v, i) => {
       const t = [];
       if (v === latest) t.push('latest');
       if (pre && pre[i]) t.push('pre-release');
+      const o = mkEl('option', v + (t.length ? ' (' + t.join(', ') + ')' : ''));
       o.value = v;
-      o.textContent = v + (t.length ? ' (' + t.join(', ') + ')' : '');
       if (v === latest) o.selected = true;
       vs.appendChild(o);
     });
@@ -64,10 +63,9 @@
     } else if (d.update_available) {
       showAlert(s, 'Update available: ' + d.latest + ' (installed ' + d.installed + '). ', 'warning');
       if (d.release_url) {
-        const a = document.createElement('a');
+        const a = mkEl('a', 'Release notes');
         a.href = d.release_url;
         a.target = '_blank';
-        a.textContent = 'Release notes';
         s.appendChild(a);
       }
     } else if (d.checked) {
@@ -80,23 +78,20 @@
   // q='?refresh=1' asks the device to start a check; the reply then reads
   // 'checking' and polling carries on until the result arrives.
   function poll(q) {
-    fetch('/update/check' + (q || ''))
-      .then(r => r.json())
-      .then(function (d) {
+    fetchJson('/update/check' + (q || ''))
+      .then(d => {
         last = d.state;
         render(d);
         if (d.state === 'downloading' || d.state === 'checking') {
           polling = true;
-          setTimeout(function () {
-            poll();
-          }, 2000);
+          setTimeout(poll, 2000);
         } else {
           polling = false;
         }
         // A failed poll right after a download means the device rebooted
         // before we saw the 'success' state — treat it as success.
       })
-      .catch(function () {
+      .catch(() => {
         polling = false;
         if (last === 'downloading') render({ state: 'success' });
         else if (q) {
@@ -115,78 +110,75 @@
     const v = vs.value;
     if (!v) return;
     if (!confirmRestart('Download and install firmware ' + v + ' from GitHub?')) return;
-    fetch('/update/github?version=' + encodeURIComponent(v), { method: 'POST' })
-      .then(r => r.json())
-      .then(function (d) {
+    fetchJson('/update/github?version=' + encodeURIComponent(v), { method: 'POST' })
+      .then(d => {
         if (d.success) {
           if (!polling) poll();
         } else {
           showAlert(s, 'Error: ' + (d.message || 'could not start'), 'danger');
         }
+      })
+      .catch(e => {
+        showAlert(s, 'Could not start the update: ' + e.message, 'danger');
       });
   });
   poll();
-})();
 
-// ---- Upload a file ----
-(function () {
-  const input = document.getElementById('firmware');
-  const dz = document.getElementById('dropzone');
+  // ---- Upload a file ----
+  const input = $('firmware');
+  const dz = $('dropzone');
   input.addEventListener('change', function () {
-    document.getElementById('dropText').textContent = input.files[0]
+    $('dropText').textContent = input.files[0]
       ? input.files[0].name
       : 'Drop a firmware .bin here or choose a file';
   });
-  ['dragenter', 'dragover'].forEach(t => dz.addEventListener(t, () => dz.classList.add('over')));
-  ['dragleave', 'drop'].forEach(t => dz.addEventListener(t, () => dz.classList.remove('over')));
-})();
+  ['dragenter', 'dragover'].forEach(t => dz.addEventListener(t, function () { dz.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(t => dz.addEventListener(t, function () { dz.classList.remove('over'); }));
 
-document.getElementById('updateForm').addEventListener('submit', function (e) {
-  e.preventDefault();
-  const file = document.getElementById('firmware').files[0];
-  if (!file) {
-    alert('Please select a file');
-    return;
-  }
-  if (!confirmRestart('Install ' + file.name + '?')) return;
-  const status = document.getElementById('status');
-  const progressBar = document.getElementById('progressBar');
-  const progressText = document.getElementById('progressText');
-  showAlert(status, 'Uploading firmware (' + Math.round(file.size / 1024) + 'KB)...');
-  progressBar.value = 0;
-  progressBar.hidden = false;
-  progressText.hidden = false;
-  const xhr = new XMLHttpRequest();
-  xhr.upload.addEventListener('progress', function (e) {
-    if (e.lengthComputable) {
-      const percent = Math.round((e.loaded / e.total) * 100);
-      progressBar.value = percent;
-      progressText.textContent =
-        percent + '% (' + Math.round(e.loaded / 1024) + 'KB / ' + Math.round(e.total / 1024) + 'KB)';
-    }
-  });
-  xhr.addEventListener('load', function () {
-    if (xhr.status === 200) {
-      const resp = JSON.parse(xhr.responseText);
-      if (resp.success) {
-        progressBar.hidden = true;
-        progressText.hidden = true;
-        restartReload(status, 'Update installed.');
-      } else {
-        showAlert(status, 'Error: ' + resp.message, 'danger');
+  $('updateForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    // The input is required, so the form can't be submitted without a file.
+    const file = input.files[0];
+    if (!confirmRestart('Install ' + file.name + '?')) return;
+    const status = $('status');
+    const progressBar = $('progressBar');
+    const progressText = $('progressText');
+    showAlert(status, 'Uploading firmware (' + Math.round(file.size / 1024) + 'KB)...');
+    progressBar.value = 0;
+    progressBar.hidden = false;
+    progressText.hidden = false;
+    const xhr = new XMLHttpRequest();
+    xhr.upload.addEventListener('progress', function (e) {
+      if (e.lengthComputable) {
+        const percent = Math.round((e.loaded / e.total) * 100);
+        progressBar.value = percent;
+        progressText.textContent =
+          percent + '% (' + Math.round(e.loaded / 1024) + 'KB / ' + Math.round(e.total / 1024) + 'KB)';
       }
-    } else {
-      showAlert(status, 'Upload failed (HTTP ' + xhr.status + ')', 'danger');
-    }
+    });
+    xhr.addEventListener('load', function () {
+      if (xhr.status === 200) {
+        const resp = JSON.parse(xhr.responseText);
+        if (resp.success) {
+          progressBar.hidden = true;
+          progressText.hidden = true;
+          restartReload(status, 'Update installed.');
+        } else {
+          showAlert(status, 'Error: ' + resp.message, 'danger');
+        }
+      } else {
+        showAlert(status, 'Upload failed (HTTP ' + xhr.status + ')', 'danger');
+      }
+    });
+    xhr.addEventListener('error', function () {
+      showAlert(status, 'Network error during upload', 'danger');
+    });
+    xhr.addEventListener('timeout', function () {
+      showAlert(status, 'Upload timeout - try again', 'danger');
+    });
+    xhr.open('POST', '/update', true);
+    xhr.timeout = 120000;
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.send(file);
   });
-  xhr.addEventListener('error', function () {
-    showAlert(status, 'Network error during upload', 'danger');
-  });
-  xhr.addEventListener('timeout', function () {
-    showAlert(status, 'Upload timeout - try again', 'danger');
-  });
-  xhr.open('POST', '/update', true);
-  xhr.timeout = 120000;
-  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-  xhr.send(file);
-});
+})();

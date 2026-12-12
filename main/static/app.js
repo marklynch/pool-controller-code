@@ -2,6 +2,36 @@
 // defer in <head>, so each page's own script (static/<page>.js, linked at the
 // end of the page) can call these as it runs.
 
+const $ = id => document.getElementById(id);
+
+// A new <tag> element, with text `txt` and class `cls` if given.
+function mkEl(tag, txt, cls) {
+  const el = document.createElement(tag);
+  if (txt !== undefined) el.textContent = txt;
+  if (cls) el.className = cls;
+  return el;
+}
+
+// fetch(url, init) resolving to the parsed JSON reply. It rejects on a
+// network error and on an HTTP error status ("HTTP 403"): the device's error
+// replies are plain text, so parsing them would only report a JSON syntax
+// error. With `ms`, it also rejects ("Timed out") if the reply takes longer;
+// leave it out where a slow reply must not count as a failure.
+function fetchJson(url, init, ms) {
+  let t;
+  if (ms) {
+    const ac = new AbortController();
+    t = setTimeout(() => ac.abort(new Error('Timed out')), ms);
+    init = Object.assign({}, init, { signal: ac.signal });
+  }
+  return fetch(url, init)
+    .then(r => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    })
+    .finally(() => clearTimeout(t));
+}
+
 // Show `msg` in the alert box `el`; variant is 'success', 'warning', 'danger'
 // or omitted for a neutral box.
 function showAlert(el, msg, variant) {
@@ -29,7 +59,7 @@ function restartReload(el, msg, url) {
   const show = () => showAlert(el, lead + 'The device is restarting; this page ' +
     (url ? 'opens ' + url : 'reloads') + ' in ' + n + ' s.', 'success');
   show();
-  const timer = setInterval(function () {
+  const timer = setInterval(() => {
     if (--n > 0) { show(); return; }
     clearInterval(timer);
     showAlert(el, lead + 'The device is restarting; ' + (url ? 'opening ' + url : 'reloading') + '\u2026', 'success');
@@ -41,23 +71,22 @@ function restartReload(el, msg, url) {
 // show the setting the device reports, or revert on failure. The status box
 // is the element with id <id>Status.
 function bindToggle(id, url) {
-  const c = document.getElementById(id);
-  const s = document.getElementById(id + 'Status');
+  const c = $(id);
+  const s = $(id + 'Status');
   c.addEventListener('change', function () {
     const want = c.checked;
     c.disabled = true;
     s.hidden = true;
-    fetch(url + '?enabled=' + (want ? 1 : 0), { method: 'POST' })
-      .then(r => r.json())
-      .then(function (d) {
+    fetchJson(url + '?enabled=' + (want ? 1 : 0), { method: 'POST' })
+      .then(d => {
         if (!d.success) throw new Error();
         c.checked = d.enabled;
       })
-      .catch(function () {
+      .catch(() => {
         c.checked = !want;
         showAlert(s, 'Could not save the setting.', 'danger');
       })
-      .finally(function () { c.disabled = false; });
+      .finally(() => { c.disabled = false; });
   });
 }
 
@@ -84,7 +113,7 @@ function stampedName(prefix, ext, d) {
 // Make the link `id` save its same-origin JSON target as a timestamped file
 // rather than opening it. The name is set at click time, so it's current.
 function bindJsonDownload(id, prefix) {
-  const a = document.getElementById(id);
+  const a = $(id);
   a.addEventListener('click', function () { a.download = stampedName(prefix, 'json'); });
 }
 

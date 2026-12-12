@@ -498,7 +498,7 @@ static const char WIFI_PAGE_FORM[] =
     "</div>"
     "<div class='toolbar'>"
     "<button type='submit'>Connect</button>"
-    "<button type='button' id='retryScan' class='outline' hidden onclick='scanWiFi()'>Scan again</button>"
+    "<button type='button' id='retryScan' class='outline' hidden>Scan again</button>"
     "</div>"
     "<div id='status' role='alert' hidden></div>"
     "</form>";
