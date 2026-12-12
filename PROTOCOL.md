@@ -236,7 +236,7 @@ Click any CMD in the first column to jump to the full section in [Commands](#com
 | [`0x10`](#0x10--channel-toggle-command-)                      | Channel Toggle Command              | `0x00F0`, `0x0062`, `0xAC1D` → Broadcast                               | Same 1-byte channel-index payload from either source; dispatched on CMD byte alone         | Yes (unified handler)   |
 | [`0x11`](#0x11--pump-toggle-request-️)                         | Pump Toggle Request                 | `0x0090` RolaChem → `0x0050`                                           | Unicast, 1-byte payload `0x01`; sent from the RolaChem's own screen, and the Touchscreen steps the Filter channel one state as for a [0x10](#0x10--channel-toggle-command-) | **No (doc only)**       |
 | [`0x12`](#0x12--device-status-️)                               | Device Status                       | `0x0050`, `0x0062`, `0x0070`–`0x0072`, `0x0074`, `0x0081`, `0x0084`, `0x0090`, `0x00F0` → Broadcast | Payload layout differs per source; dispatched on CMD byte, routed by source address         | Yes (per-source)        |
-| [`0x13`](#0x13--chlorinator-change-notice-️)                   | Chlorinator Change Notice           | `0x0081`, `0x0084`, `0x0090` → Broadcast                               | Frame with no data (LEN `0x0B`, FRAME_TYPE `00 00`); from the RolaChem it heads an off-cycle status burst when a setup change is saved at its screen, and the Touchscreen answers with `0x14` and `0x0B` | **No (doc only)**       |
+| [`0x13`](#0x13--chlorinator-change-notice-️)                   | Chlorinator Change Notice           | `0x0081`, `0x0084`, `0x0090` → Broadcast                               | Frame with no data (LEN `0x0B`, FRAME_TYPE `00 00`); from the VX 11S v3 it is sent on boot; from the RolaChem it heads an off-cycle status burst when a setup change is saved at its screen, and the Touchscreen answers with `0x14` and `0x0B` | Yes (log only)         |
 | [`0x14`](#0x14--mode-spapool-)                                 | Mode (Spa/Pool)                     | `0x0050` → Broadcast                                                   |                                                                                             | Yes                     |
 | [`0x15`](#0x15--mode-toggle-command-spapool-)                  | Mode Toggle Command (Spa/Pool)      | `0x0050`, `0x0062`, `0x0074`, `0x0090`, `0xAC1D` → Broadcast           | Toggles the mode, in two forms by LEN: `0x0B` (frame with no data, FRAME_TYPE `00 00`) from the Connect 10 Pool/Spa button, the ICI Gas Heater, the RolaChem's screen and our firmware; `0x0D` carries one byte, which the Touchscreen ignores, and is only seen injected; dispatched on CMD byte alone | Yes (both forms)        |
 | [`0x16`](#0x16--water-temperature-reading-)                    | Water Temperature Reading           | `0x0062` (LEN `0x0E`), `0x0070`/`0x0071`/`0x0072`/`0x0074` (LEN `0x0D`) → Broadcast | Payload length differs by source: LEN `0x0E` = `{temp1, temp2}`, LEN `0x0D` = `{temp1}`; dispatched on CMD byte alone | Yes (unified handler)   |
@@ -991,7 +991,11 @@ Carries redundant firmware-version information already announced by [0x0A](#0x0a
 
 ### 0x13 — Chlorinator Change Notice ⚠️
 
-A [frame with no data](#frame-types) broadcast by a chlorinator. From the RolaChem (`0x0090`) it heads an off-cycle burst sent when a setup change is saved at the RolaChem's own screen, and the Touchscreen answers that burst. Also seen from the VX 11S v3 (`0x0081`) and Viron (`0x0084`), next to their [0x12](#0x12--device-status-️) status. No handler in `message_decoder.c`; it is logged as an unhandled CMD.
+A [frame with no data](#frame-types) broadcast by a chlorinator. 
+
+From the RolaChem (`0x0090`) it heads an off-cycle burst sent when a setup change is saved at the RolaChem's own screen, and the Touchscreen answers that burst.
+
+Also seen from the VX 11S v3 (`0x0081`) and Viron (`0x0084`), next to their [0x12](#0x12--device-status-️) status. The VX 11S v3 sends 0x13 as it boots: it was sent ~8 s after the Filter channel turned on. Decoded by `handle_chlorinator_change_notice()` in `message_decoder.c`, log-only; a frame that carries a payload is left unhandled.
 
 **Example:**
 
