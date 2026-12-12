@@ -355,7 +355,7 @@ bool mqtt_discovery_reset_start(void)
     // nothing can be appended until those retained configs start arriving.
     atomic_store(&s_reset_count, 0);
 
-    if (xTaskCreate(ha_reset_task, "ha_reset", 4096, NULL, 5, NULL) != pdPASS) {
+    if (xTaskCreate(ha_reset_task, "ha_reset", HA_RESET_TASK_STACK, NULL, HA_RESET_TASK_PRIORITY, NULL) != pdPASS) {
         atomic_store(&s_reset_active, false);
         ESP_LOGE(TAG, "HA entity reset: could not start task");
         return false;
@@ -1676,11 +1676,18 @@ void mqtt_publish_discovery(void)
 
     ESP_LOGI(TAG, "Publishing Home Assistant discovery messages for device: %s", device_id);
 
-    pool_state_t snapshot = {0};
-    if (s_pool_state_mutex &&
+    // A snapshot for the mode and favourite configs below. It goes on the
+    // heap: the whole state is too big to copy onto the MQTT task's stack.
+    // NULL, when the state can't be read, publishes them as for a system
+    // whose settings aren't known yet.
+    pool_state_t *snapshot = malloc(sizeof(*snapshot));
+    if (snapshot && s_pool_state_mutex &&
         xSemaphoreTake(s_pool_state_mutex, pdMS_TO_TICKS(500)) == pdTRUE) {
-        snapshot = s_pool_state;
+        *snapshot = s_pool_state;
         xSemaphoreGive(s_pool_state_mutex);
+    } else {
+        free(snapshot);
+        snapshot = NULL;
     }
 
     // Note: Per-heater setpoints are NOT published here.
@@ -1697,7 +1704,7 @@ void mqtt_publish_discovery(void)
     // Mode select, unless the Touchscreen says there are no separate pool and
     // spa modes. Offered while the setting is still unknown, as most installs
     // have them.
-    if (separate_pool_spa_modes_off(&snapshot)) {
+    if (snapshot && separate_pool_spa_modes_off(snapshot)) {
         mqtt_remove_mode_discovery();
         // Likewise each heater's spa setpoint, in case the setting was read
         // while MQTT was down and the retained entity is still on the broker.
@@ -1724,7 +1731,8 @@ void mqtt_publish_discovery(void)
     // They are published individually when first configured (see mqtt_publish.c)
 
     // Favourite select (snapshot state for dynamic options)
-    publish_favourite_discovery(&snapshot);
+    publish_favourite_discovery(snapshot);
+    free(snapshot);
 
     // Note: Chemistry (pH/ORP readings and setpoints, chlorinator statistics, chlorine output level),
     // pump speed, service mode and Safety Backwash are NOT published here.

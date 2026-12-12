@@ -537,7 +537,7 @@ esp_err_t firmware_update_start_install(const char *tag)
     ESP_LOGI(TAG, "Installing release %s", s_install_tag);
 
     // install_task owns s_op_lock from here and releases it (or reboots).
-    if (xTaskCreate(install_task, "fw_ota", FW_UPDATE_TASK_STACK, NULL, 4, NULL) != pdPASS) {
+    if (xTaskCreate(install_task, "fw_ota", FW_UPDATE_TASK_STACK, NULL, FW_UPDATE_INSTALL_TASK_PRIORITY, NULL) != pdPASS) {
         status_set_error("Could not start update task");
         xSemaphoreGive(s_op_lock);
         return ESP_FAIL;
@@ -669,7 +669,7 @@ void firmware_update_init(void)
     status_init();
     load_auto_check();
 
-    if (xTaskCreate(check_task, "fw_check", FW_UPDATE_TASK_STACK, NULL, 3, &s_check_task) != pdPASS) {
+    if (xTaskCreate(check_task, "fw_check", FW_UPDATE_TASK_STACK, NULL, FW_UPDATE_CHECK_TASK_PRIORITY, &s_check_task) != pdPASS) {
         ESP_LOGE(TAG, "Failed to start firmware check task");
     } else {
         ESP_LOGI(TAG, "Firmware update checker started (installed %s, automatic checks %s)",

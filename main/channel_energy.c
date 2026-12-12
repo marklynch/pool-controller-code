@@ -43,7 +43,17 @@ static void channel_energy_task(void *arg)
         if (!s_pool_state_mutex || xSemaphoreTake(s_pool_state_mutex, pdMS_TO_TICKS(MUTEX_TIMEOUT_MS)) != pdTRUE) {
             continue;  // last_tick untouched — the next pass covers this interval too
         }
-        pool_state_t snapshot = s_pool_state;
+        // Only what this pass needs, rather than a copy of the whole state
+        uint16_t channel_watts[MAX_CHANNELS];
+        for (uint8_t ch = 1; ch <= MAX_CHANNELS; ch++) {
+            uint16_t watts = 0;
+            if (!s_pool_state.channels[ch - 1].configured ||
+                !channel_power_get_effective(&s_pool_state, ch, &watts)) {
+                watts = 0;  // Unconfigured channel, or no configured wattage
+            }
+            channel_watts[ch - 1] = watts;
+        }
+        uint16_t pump_watts = s_pool_state.pump_power_watts_valid ? s_pool_state.pump_power_watts : 0;
         xSemaphoreGive(s_pool_state_mutex);
 
         // Integrate over the time that actually elapsed rather than the nominal
@@ -63,14 +73,7 @@ static void channel_energy_task(void *arg)
         }
 
         for (uint8_t ch = 1; ch <= MAX_CHANNELS; ch++) {
-            const channel_state_t *channel = &snapshot.channels[ch - 1];
-
-            uint16_t watts = 0;
-            if (!channel->configured ||
-                !channel_power_get_effective(&snapshot, ch, &watts)) {
-                watts = 0;  // Unconfigured channel, or no configured wattage
-            }
-
+            uint16_t watts = channel_watts[ch - 1];
             if (watts > 0) {
                 s_energy_kwh[ch - 1] += (watts / 1000.0) * interval_hours;
                 // Debug level: this fires per active channel every interval, which
@@ -104,11 +107,11 @@ static void channel_energy_task(void *arg)
         // zeroes the reading when the Filter channel goes inactive (the pump
         // loses power without broadcasting a final 0), so a run ends here the
         // same way a channel switching off does.
-        bool pump_drawing = snapshot.pump_power_watts_valid && snapshot.pump_power_watts > 0;
+        bool pump_drawing = pump_watts > 0;
         if (pump_drawing) {
-            s_pump_energy_kwh += (snapshot.pump_power_watts / 1000.0) * interval_hours;
+            s_pump_energy_kwh += (pump_watts / 1000.0) * interval_hours;
             ESP_LOGD(TAG, "Pump: %u W -> %.4f kWh cumulative",
-                     (unsigned)snapshot.pump_power_watts, s_pump_energy_kwh);
+                     (unsigned)pump_watts, s_pump_energy_kwh);
             s_pump_energy_pending = true;
         }
         // Same publish rule as a channel: on the interval, plus one final
@@ -137,7 +140,8 @@ void channel_energy_start(void)
     ESP_LOGI(TAG, "Starting channel energy accumulator (sample %.0fs, publish %.0fs)",
              CHANNEL_ENERGY_SAMPLE_INTERVAL_MS / 1000.0,
              CHANNEL_ENERGY_PUBLISH_INTERVAL_MS / 1000.0);
-    // 8192 to match tcp_bridge's decoder task: both copy the full ~3KB
-    // pool_state_t onto the stack (see the snapshot above)
-    xTaskCreate(channel_energy_task, "chan_energy", 8192, NULL, 1, NULL);
+    if (xTaskCreate(channel_energy_task, "chan_energy", CHANNEL_ENERGY_TASK_STACK, NULL,
+                    CHANNEL_ENERGY_TASK_PRIORITY, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to start channel energy task");
+    }
 }
