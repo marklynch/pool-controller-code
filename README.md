@@ -105,7 +105,7 @@ The device also reports on its own health, in the **Diagnostic** section of the 
 |--------|---------------|
 | **System: Last Boot** | When the device last started, shown as e.g. "3 days ago". Appears once the device has the time from NTP |
 | **System: WiFi Signal** | The signal strength of the WiFi connection, in dBm |
-| **System: Free Heap** | Free memory, in bytes |
+| **System: Free Heap** | Free memory, in KiB |
 | **System: Min Free Heap** | The lowest free memory since boot. One that keeps falling over days points to a memory leak |
 
 The signal and memory figures are updated every 5 minutes. With them in Home Assistant you can graph their history, or set up an alert on an unexpected reboot or a weak signal.

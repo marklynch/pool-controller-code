@@ -1644,14 +1644,17 @@ static void publish_device_diagnostics_discovery(void)
         char uid[80];
         entity_uid(uid, sizeof(uid), "%s", HEAP_SENSORS[i].role);
 
-        char value_template[48];
-        snprintf(value_template, sizeof(value_template), "{{ value_json.%s }}",
-                 HEAP_SENSORS[i].field);
+        // The payload carries exact bytes; HA is given KiB, the figure the
+        // web UI shows, and can still convert it to another unit
+        char value_template[64];
+        snprintf(value_template, sizeof(value_template),
+                 "{{ (value_json.%s / 1024) | round(1) }}", HEAP_SENSORS[i].field);
 
         cJSON *root = entity_begin(HEAP_SENSORS[i].name);
         cJSON_AddStringToObject(root, "device_class", "data_size");
         cJSON_AddStringToObject(root, "state_class", "measurement");
-        cJSON_AddStringToObject(root, "unit_of_measurement", "B");
+        cJSON_AddStringToObject(root, "unit_of_measurement", "KiB");
+        cJSON_AddNumberToObject(root, "suggested_display_precision", 1);
         cJSON_AddStringToObject(root, "icon", "mdi:memory");
         cJSON_AddStringToObject(root, "state_topic", state_topic);
         cJSON_AddStringToObject(root, "value_template", value_template);
