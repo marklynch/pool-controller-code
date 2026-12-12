@@ -13,3 +13,4 @@ website/dist/
 api/.wrangler/
 api/node_modules/
 website/.wrangler/
+website/node_modules/

@@ -3,8 +3,28 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "monthly"
+      interval: "weekly"
+      day: "friday"
     groups:
       github-actions:
         patterns:
           - "*"
+
+  # The api.poolcontrol.io Worker (api/) and the poolcontrol.io site
+  # (website/). Both deploy with Wrangler, listed in one entry so the two
+  # copies are bumped together. ESP Web Tools, the site's flasher, gets PRs of
+  # its own: an upgrade needs re-testing flashing on real hardware before
+  # merge, so it shouldn't ride along with a routine Wrangler bump.
+  - package-ecosystem: "npm"
+    directories:
+      - "/api"
+      - "/website"
+    schedule:
+      interval: "weekly"
+      day: "friday"
+    groups:
+      npm-tooling:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "esp-web-tools"

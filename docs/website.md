@@ -44,13 +44,11 @@ A deploy always publishes the newest 5 releases regardless of which tag triggere
 
 ESP Web Tools is **vendored into the site**, not loaded from a CDN. The page holds a live Web Serial port and writes a full flash image, so the JavaScript it loads decides which bytes reach the device — that code is pinned and verified rather than resolved at page load from a third-party origin. A floating `@10` CDN range would mean every visitor executing whatever was published to npm most recently, with no review and no deploy step in between.
 
-`build-site.sh` downloads the exact `EWT_VERSION` tarball from the npm registry, checks it against the registry's published `dist.integrity` hash pinned in `EWT_INTEGRITY`, and unpacks it to `install/ewt/`. A mismatch aborts the build. To upgrade, bump both:
+Its exact version is pinned in `website/package.json`, and `website/package-lock.json` holds the npm registry's published integrity hash for that version. `build-site.sh` runs `npm ci --ignore-scripts`, which refuses any tarball that doesn't match the lock file's hash, so a tampered download or a compromised registry aborts the build. It then copies the package's prebuilt `dist/web/` to `install/ewt/`; nothing else from `node_modules` is published. `--ignore-scripts` keeps install scripts from running.
 
-```bash
-curl -s https://registry.npmjs.org/esp-web-tools/<version> | jq -r .dist.integrity
-```
+Dependabot opens a PR when a new version is out, updating `package.json` and the lock file's hash together; ESP Web Tools gets PRs of its own, apart from Wrangler's. Re-test flashing on real hardware (`preview.sh`, below) before merging one. To upgrade by hand instead, run `npm install --ignore-scripts esp-web-tools@<version> --save-exact` in `website/`.
 
-then re-test flashing on real hardware before merging.
+The deploy's Wrangler version is pinned in the same `package.json` as a dev dependency, and is bumped together with the copy in `api/`.
 
 With every asset same-origin, the page sets a `default-src 'none'` CSP allowing `script-src 'self'` and no external origins, so nothing off-origin can inject code into the flashing page. That CSP is a `<meta>` tag; `_headers` adds `frame-ancestors 'none'` as a real header, since browsers ignore it in a meta tag, so no other site can frame the installer.
 
@@ -87,4 +85,4 @@ Runs of Build & Release that aren't tag builds show up as *skipped* here. That's
 ./website/preview.sh --bin build/pool-controller-full.bin --version dev
 ```
 
-This builds into `website/dist` and serves it on <http://localhost:8000> (installer at `/install/`), which counts as a secure context, so the flasher really works. The Python server ignores `_headers`. To test the real Worker behaviour (headers, the `/install` → `/install/` redirect), run `npx wrangler dev` from `website/` after a build; it serves the same `dist/` on <http://localhost:8787>. Requires `gh` unless you pass `--bin`. Opening `website/public/install/index.html` from disk does **not** work — `manifest.json` and `versions.json` are generated, and `file://` can't fetch them anyway.
+This builds into `website/dist` and serves it on <http://localhost:8000> (installer at `/install/`), which counts as a secure context, so the flasher really works. The Python server ignores `_headers`. To test the real Worker behaviour (headers, the `/install` → `/install/` redirect), run `npx wrangler dev` from `website/` after a build; it serves the same `dist/` on <http://localhost:8787>. Requires Node.js and npm (to install the pinned ESP Web Tools and Wrangler), and `gh` unless you pass `--bin`. Opening `website/public/install/index.html` from disk does **not** work — `manifest.json` and `versions.json` are generated, and `file://` can't fetch them anyway.

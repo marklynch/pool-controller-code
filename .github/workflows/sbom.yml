@@ -40,7 +40,7 @@ on:
       - '.github/workflows/sbom.yml'
       - '.github/sbom-vex.json'
   schedule:
-    - cron: '23 5 * * 1'
+    - cron: '23 5 * * 5'  # Fridays, 05:23 UTC
   workflow_dispatch:
 
 permissions:
