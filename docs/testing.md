@@ -13,6 +13,16 @@ bash test/run_tests.sh
 
 Builds and runs every `test/test_*.c` (except the skip list — see the top of `run_tests.sh`), then replays every `*.txt` under `test/samples/`.
 
+### With sanitizers
+
+```bash
+SANITIZE=1 bash test/run_tests.sh
+```
+
+Builds the same suite with AddressSanitizer and UndefinedBehaviorSanitizer (`-fsanitize=address,undefined`). Every unit test, framing golden and replayed frame then also checks memory safety. An out-of-bounds read or write, a use after free, or undefined arithmetic (such as `data[i] << 24` with a byte of `0x80` or more, which shifts into an `int`'s sign bit) stops the test with a report naming the file and line, and the suite fails. An ordinary build can't catch these: a read past the end of a payload just returns whatever byte comes next, on the host and on the ESP32 alike.
+
+CI runs both, the plain suite first. On Linux, ASan also reports memory leaks when each test exits; macOS doesn't support leak checking, so a leak shows up only in CI or a Linux container. The sanitized run takes about twice as long (around 8 s rather than 4 s, most of it compiling).
+
 From VS Code inside the devcontainer: **Cmd+Shift+P → "Tasks: Run Task"** lists:
 
 - **Run Tests** — full suite (unit + replay).
