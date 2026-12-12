@@ -340,6 +340,44 @@ static void run_hex_mask_test(int *passed, int *failed) {
     if (ok) (*passed)++; else (*failed)++;
 }
 
+// framing_format_hex_prefix formats the first bytes of a longer frame, as the
+// unknown buffer stores them, masking by the whole frame's length: a 63-char
+// password makes a 77-byte frame, longer than the 64 bytes stored.
+static void run_hex_prefix_test(int *passed, int *failed) {
+    printf("Checking framing_format_hex_prefix ...\n");
+    enum { FRAME_LEN = 77, STORED = 64 };
+    uint8_t frame[FRAME_LEN];
+    memset(frame, 'p', sizeof(frame));
+    const uint8_t header[] = {0x02, 0x00, 0x50, 0x00, 0xF0, 0x80, 0x00, 0x3A,
+                              FRAME_LEN, 0xAA, 0xD1, 0x07};
+    memcpy(frame, header, sizeof(header));
+    frame[FRAME_LEN - 2] = 0xBB;
+    frame[FRAME_LEN - 1] = 0x03;
+
+    // Every value byte among the stored ones is masked, and the output fits
+    // a buffer sized for exactly the stored bytes
+    char expected[STORED * FRAMING_HEX_CHARS_PER_BYTE + 1] =
+        "02 00 50 00 F0 80 00 3A 4D AA D1 07 ";
+    for (int i = (int)sizeof(header); i < STORED; i++) strcat(expected, "** ");
+    char out[STORED * FRAMING_HEX_CHARS_PER_BYTE + 1];
+    int n = framing_format_hex_prefix(frame, FRAME_LEN, STORED, out, sizeof(out));
+    bool ok = strcmp(out, expected) == 0 && n == STORED * FRAMING_HEX_CHARS_PER_BYTE;
+    printf("  cut-short password write masked to the end -> %s\n", ok ? "PASS" : "FAIL");
+    if (!ok) printf("    got:      %s\n    expected: %s\n", out, expected);
+    if (ok) (*passed)++; else (*failed)++;
+
+    // A prefix that stops before the value reads only its own bytes (checked
+    // under ASan, from a heap copy of exactly that many)
+    uint8_t *head = malloc(FRAMING_SECRET_VALUE_OFFSET);
+    memcpy(head, frame, FRAMING_SECRET_VALUE_OFFSET);
+    framing_format_hex_prefix(head, FRAME_LEN, FRAMING_SECRET_VALUE_OFFSET, out, sizeof(out));
+    free(head);
+    ok = strcmp(out, "02 00 50 00 F0 80 00 3A 4D AA D1 07 ") == 0;
+    printf("  prefix ending before the value -> %s\n", ok ? "PASS" : "FAIL");
+    if (!ok) printf("    got:      %s\n", out);
+    if (ok) (*passed)++; else (*failed)++;
+}
+
 static void run_build_test(int *passed, int *failed) {
     printf("Checking framing_build ...\n");
     static const uint8_t reg_read[] = {0x14, 0x00};
@@ -542,6 +580,7 @@ int main(int argc, char **argv) {
                                "frames/chunked_reassembly_output.txt", bless, &passed, &failed);
     run_overflow_test(&passed, &failed);
     run_hex_mask_test(&passed, &failed);
+    run_hex_prefix_test(&passed, &failed);
     run_build_test(&passed, &failed);
 
     // Property test: feeding the same bytes split at any boundary must recover
