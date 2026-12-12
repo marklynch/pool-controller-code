@@ -1,0 +1,58 @@
+name: OpenSSF Scorecard
+
+# Scores the repo's security practices (branch protection, pinned
+# dependencies, token permissions, fuzzing, ...) with OpenSSF Scorecard.
+# Findings go to code scanning (the Security tab), and the result is
+# published to the Scorecard API, which serves the README badge.
+#
+# Publishing only accepts results from the default branch, and from a
+# workflow that sets no top-level env or defaults and whose job uses only
+# the actions Scorecard allows (checkout, upload-artifact, codeql-action's
+# upload-sarif, scorecard-action itself). Keep it that way, or the publish
+# step fails.
+on:
+  push:
+    branches: [main]
+  # The Branch-Protection check reads the rules, so re-score when they change
+  branch_protection_rule:
+  schedule:
+    - cron: '23 4 * * 5'  # Fridays, 04:23 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  analysis:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      # Upload the SARIF findings to code scanning
+      security-events: write
+      # OIDC token that proves to the Scorecard API the results come from
+      # this repo's own workflow
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Scorecard
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5  # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+
+      - name: Upload results artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: scorecard-results
+          path: results.sarif
+          retention-days: 5
+
+      - name: Upload to code scanning
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        with:
+          sarif_file: results.sarif

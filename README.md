@@ -2,6 +2,7 @@
 
   [![Build](https://github.com/marklynch/pool-controller-code/actions/workflows/build.yml/badge.svg)](https://github.com/marklynch/pool-controller-code/actions/workflows/build.yml
   )
+  [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/marklynch/pool-controller-code/badge)](https://scorecard.dev/viewer/?uri=github.com/marklynch/pool-controller-code)
   [![Release](https://img.shields.io/github/v/release/marklynch/pool-controller-code)](https://github.com/marklynch/pool-controller-code/releases)
   [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
   [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.5.5+-red)](https://github.com/espressif/esp-idf)
