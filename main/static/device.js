@@ -1,35 +1,35 @@
 // Device page (/device): message, resync and memory figures from /status,
 // and the Danger zone buttons.
 
-fetchJson('/status')
-  .then(d => {
-    if (d.message_counts) $('msgs').textContent = messageSummary(d.message_counts);
-    if (d.resyncs) $('resyncs').textContent = resyncSummary(d.resyncs);
-    const m = d.memory;
-    if (m) $('mem').textContent = m.free_heap + ' free (min ' + m.min_free_heap + ')';
-    const devs = d.devices || [];
-    if (devs.length) {
-      const tb = $('devMsgsBody');
-      for (const v of devs) {
-        const c = v.message_counts || {},
-          tr = tb.insertRow();
-        const n = tr.insertCell();
-        n.textContent = v.name + ' ';
-        n.appendChild(mkEl('span', v.address, 'muted mono'));
-        for (const k of ['decoded', 'unknown']) {
-          const td = tr.insertCell();
-          td.className = 'num';
-          td.textContent = (c[k] || 0).toLocaleString();
-        }
-      }
-      $('devMsgs').hidden = false;
-    }
-  })
-  .catch(() => {
-    ['msgs', 'resyncs', 'mem'].forEach(id => $(id).textContent = 'Unavailable');
-  });
-
 (function () {
+  fetchJson('/status')
+    .then(d => {
+      if (d.message_counts) $('msgs').textContent = messageSummary(d.message_counts);
+      if (d.resyncs) $('resyncs').textContent = resyncSummary(d.resyncs);
+      const m = d.memory;
+      if (m) $('mem').textContent = m.free_heap + ' free (min ' + m.min_free_heap + ')';
+      const devs = d.devices || [];
+      if (devs.length) {
+        const tb = $('devMsgsBody');
+        for (const v of devs) {
+          const c = v.message_counts || {},
+            tr = tb.insertRow();
+          const n = tr.insertCell();
+          n.textContent = v.name + ' ';
+          n.appendChild(mkEl('span', v.address, 'muted mono'));
+          for (const k of ['decoded', 'unknown']) {
+            const td = tr.insertCell();
+            td.className = 'num';
+            td.textContent = (c[k] || 0).toLocaleString();
+          }
+        }
+        $('devMsgs').hidden = false;
+      }
+    })
+    .catch(() => {
+      ['msgs', 'resyncs', 'mem'].forEach(id => $(id).textContent = 'Unavailable');
+    });
+
   const s = $('dangerStatus');
   $('rebootBtn').addEventListener('click', function () {
     if (!confirm('Restart the device now?')) return;

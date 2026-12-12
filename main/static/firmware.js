@@ -1,7 +1,7 @@
 // Firmware page (/update): update from a GitHub release, or upload a file.
 
-// ---- Update from GitHub ----
 (function () {
+  // ---- Update from GitHub ----
   const s = $('ghStatus');
   const p = $('ghProgress');
   const vs = $('ghVersion');
@@ -122,10 +122,8 @@
       });
   });
   poll();
-})();
 
-// ---- Upload a file ----
-(function () {
+  // ---- Upload a file ----
   const input = $('firmware');
   const dz = $('dropzone');
   input.addEventListener('change', function () {
@@ -135,54 +133,54 @@
   });
   ['dragenter', 'dragover'].forEach(t => dz.addEventListener(t, () => dz.classList.add('over')));
   ['dragleave', 'drop'].forEach(t => dz.addEventListener(t, () => dz.classList.remove('over')));
-})();
 
-$('updateForm').addEventListener('submit', function (e) {
-  e.preventDefault();
-  const file = $('firmware').files[0];
-  if (!file) {
-    alert('Please select a file');
-    return;
-  }
-  if (!confirmRestart('Install ' + file.name + '?')) return;
-  const status = $('status');
-  const progressBar = $('progressBar');
-  const progressText = $('progressText');
-  showAlert(status, 'Uploading firmware (' + Math.round(file.size / 1024) + 'KB)...');
-  progressBar.value = 0;
-  progressBar.hidden = false;
-  progressText.hidden = false;
-  const xhr = new XMLHttpRequest();
-  xhr.upload.addEventListener('progress', function (e) {
-    if (e.lengthComputable) {
-      const percent = Math.round((e.loaded / e.total) * 100);
-      progressBar.value = percent;
-      progressText.textContent =
-        percent + '% (' + Math.round(e.loaded / 1024) + 'KB / ' + Math.round(e.total / 1024) + 'KB)';
+  $('updateForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    const file = $('firmware').files[0];
+    if (!file) {
+      alert('Please select a file');
+      return;
     }
-  });
-  xhr.addEventListener('load', function () {
-    if (xhr.status === 200) {
-      const resp = JSON.parse(xhr.responseText);
-      if (resp.success) {
-        progressBar.hidden = true;
-        progressText.hidden = true;
-        restartReload(status, 'Update installed.');
-      } else {
-        showAlert(status, 'Error: ' + resp.message, 'danger');
+    if (!confirmRestart('Install ' + file.name + '?')) return;
+    const status = $('status');
+    const progressBar = $('progressBar');
+    const progressText = $('progressText');
+    showAlert(status, 'Uploading firmware (' + Math.round(file.size / 1024) + 'KB)...');
+    progressBar.value = 0;
+    progressBar.hidden = false;
+    progressText.hidden = false;
+    const xhr = new XMLHttpRequest();
+    xhr.upload.addEventListener('progress', function (e) {
+      if (e.lengthComputable) {
+        const percent = Math.round((e.loaded / e.total) * 100);
+        progressBar.value = percent;
+        progressText.textContent =
+          percent + '% (' + Math.round(e.loaded / 1024) + 'KB / ' + Math.round(e.total / 1024) + 'KB)';
       }
-    } else {
-      showAlert(status, 'Upload failed (HTTP ' + xhr.status + ')', 'danger');
-    }
+    });
+    xhr.addEventListener('load', function () {
+      if (xhr.status === 200) {
+        const resp = JSON.parse(xhr.responseText);
+        if (resp.success) {
+          progressBar.hidden = true;
+          progressText.hidden = true;
+          restartReload(status, 'Update installed.');
+        } else {
+          showAlert(status, 'Error: ' + resp.message, 'danger');
+        }
+      } else {
+        showAlert(status, 'Upload failed (HTTP ' + xhr.status + ')', 'danger');
+      }
+    });
+    xhr.addEventListener('error', function () {
+      showAlert(status, 'Network error during upload', 'danger');
+    });
+    xhr.addEventListener('timeout', function () {
+      showAlert(status, 'Upload timeout - try again', 'danger');
+    });
+    xhr.open('POST', '/update', true);
+    xhr.timeout = 120000;
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.send(file);
   });
-  xhr.addEventListener('error', function () {
-    showAlert(status, 'Network error during upload', 'danger');
-  });
-  xhr.addEventListener('timeout', function () {
-    showAlert(status, 'Upload timeout - try again', 'danger');
-  });
-  xhr.open('POST', '/update', true);
-  xhr.timeout = 120000;
-  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-  xhr.send(file);
-});
+})();
