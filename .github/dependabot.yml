@@ -9,13 +9,20 @@ updates:
         patterns:
           - "*"
 
-  # The api.poolcontrol.io Worker (api/). Its only dependency is Wrangler, a
-  # dev dependency used to deploy it, so all updates come as one grouped PR.
+  # The api.poolcontrol.io Worker (api/) and the poolcontrol.io site
+  # (website/). Both deploy with Wrangler, listed in one entry so the two
+  # copies are bumped together. ESP Web Tools, the site's flasher, gets PRs of
+  # its own: an upgrade needs re-testing flashing on real hardware before
+  # merge, so it shouldn't ride along with a routine Wrangler bump.
   - package-ecosystem: "npm"
-    directory: "/api"
+    directories:
+      - "/api"
+      - "/website"
     schedule:
       interval: "monthly"
     groups:
-      api-npm:
+      npm-tooling:
         patterns:
           - "*"
+        exclude-patterns:
+          - "esp-web-tools"

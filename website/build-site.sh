@@ -25,16 +25,12 @@ LOCAL_VERSION=""
 # JavaScript it loads decides which bytes reach the device — that code must be
 # pinned and verified, not resolved at page load from a third-party origin.
 #
-# EWT_INTEGRITY is the npm registry's published dist.integrity for this exact
-# version. Published npm versions are immutable, so a mismatch means the
-# tarball was tampered with in transit or the registry was compromised; either
-# way the build fails rather than shipping it.
-#
-# To upgrade: bump EWT_VERSION, then take the new hash from
-#   curl -s https://registry.npmjs.org/esp-web-tools/<version> | jq -r .dist.integrity
-# and re-test flashing before merging.
-EWT_VERSION="10.4.0"
-EWT_INTEGRITY="sha512-3pwkeFFm5Fj7UQo8SJNYK5RXrtNCpq6X9QoI6bMT4GBZWgrJqjn0YvM9ihG74BtMoSFYXfmDtkehuxe50PTMPQ=="
+# Its exact version is pinned in package.json, and package-lock.json holds the
+# npm registry's published integrity hash for it. npm ci refuses a tarball
+# that doesn't match, so a tampered download or a compromised registry fails
+# the build rather than shipping. --ignore-scripts keeps any package's install
+# scripts from running. Dependabot proposes upgrades (package.json and the
+# lock hash together); re-test flashing on real hardware before merging one.
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -147,31 +143,16 @@ PY
 cp "$INSTALL/manifest-${LATEST}.json" "$INSTALL/manifest.json"
 
 # --- Vendor ESP Web Tools ---------------------------------------------------
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+command -v npm >/dev/null || { echo "npm not found — install Node.js to build the site." >&2; exit 1; }
+echo "Installing website dependencies (npm ci) …"
+npm ci --prefix "$SRC" --ignore-scripts --no-audit --no-fund --loglevel=error
+EWT="$SRC/node_modules/esp-web-tools"
+EWT_VERSION=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$EWT/package.json")
 
-echo "Fetching esp-web-tools ${EWT_VERSION} …"
-curl -fsSL --retry 3 \
-  "https://registry.npmjs.org/esp-web-tools/-/esp-web-tools-${EWT_VERSION}.tgz" \
-  -o "$TMP/ewt.tgz"
-
-ACTUAL=$(python3 -c '
-import base64, hashlib, sys
-print("sha512-" + base64.b64encode(hashlib.sha512(open(sys.argv[1], "rb").read()).digest()).decode())
-' "$TMP/ewt.tgz")
-
-if [ "$ACTUAL" != "$EWT_INTEGRITY" ]; then
-  echo "esp-web-tools integrity check FAILED — refusing to build." >&2
-  echo "  expected: $EWT_INTEGRITY" >&2
-  echo "  actual:   $ACTUAL" >&2
-  exit 1
-fi
-
-tar xzf "$TMP/ewt.tgz" -C "$TMP" package/dist/web
 mkdir -p "$INSTALL/ewt"
-cp -R "$TMP/package/dist/web/." "$INSTALL/ewt/"
+cp -R "$EWT/dist/web/." "$INSTALL/ewt/"
 # The page loads this entry point; the rest are its lazily imported chunks.
 test -s "$INSTALL/ewt/install-button.js"
-echo "  vendored esp-web-tools ${EWT_VERSION} (integrity verified)"
+echo "  vendored esp-web-tools ${EWT_VERSION} (integrity verified by npm ci)"
 
 echo "Built $OUT — latest ${LATEST}, $(grep -c '"version"' "$INSTALL/versions.json") version(s)."

@@ -76,12 +76,13 @@ jobs:
 
       # Uploads website/dist (the [assets] directory in wrangler.toml). A
       # Worker deploy switches over atomically, so visitors never see a mix
-      # of old and new files.
+      # of old and new files. Uses the Wrangler version pinned in
+      # website/package-lock.json, which build-site.sh's npm ci installed;
+      # wrangler-action finds it there.
       - name: Deploy to Cloudflare
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: website
-          wranglerVersion: "4.156.0"
           command: deploy
