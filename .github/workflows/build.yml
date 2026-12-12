@@ -30,10 +30,12 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      # Pin an exact ESP-IDF release: the plain v5.5 image tag is 5.5.0 and
+      # never moves. Keep sbom.yml on the same version.
       - name: Build firmware
         uses: espressif/esp-idf-ci-action@v1
         with:
-          esp_idf_version: v5.5
+          esp_idf_version: v5.5.6
           target: esp32c6
           path: '.'
           command: PROJECT_VER="${{ steps.ver.outputs.version }}" idf.py build

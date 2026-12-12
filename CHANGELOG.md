@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 ### Deprecated
 ### Security
+- Changed release builds to use ESP-IDF v5.5.6. They had been built on 5.5.0 (the `v5.5` image tag never moves past it), whose mbedTLS 3.6.3 has known CVEs, some critical; the new SBOM scan found this
 
 ## [2.3.0] - 2026-12-11
 ### Added
