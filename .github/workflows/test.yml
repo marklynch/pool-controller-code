@@ -14,3 +14,11 @@ jobs:
       - name: Run host-based test suite
         working-directory: test
         run: ./run_tests.sh
+
+      # The same suite built with AddressSanitizer and UBSan: the decoder
+      # parses untrusted bytes off the bus, and an out-of-bounds read there
+      # passes an ordinary test unnoticed. On Linux, ASan also reports
+      # memory leaks when each test exits.
+      - name: Run host-based test suite with sanitizers
+        working-directory: test
+        run: SANITIZE=1 ./run_tests.sh
