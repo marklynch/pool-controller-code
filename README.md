@@ -441,7 +441,7 @@ The decoder is tested on the host — no device required — by replaying captur
 bash test/run_tests.sh
 ```
 
-See [docs/testing.md](docs/testing.md) for the VS Code tasks, how to add a regression sample, blessing goldens after an intentional decoder change, and the frame-parser tests.
+`test/fuzz/run_fuzz.sh` fuzzes the decoder and framing layer with libFuzzer. See [docs/testing.md](docs/testing.md) for the VS Code tasks, fuzzing, how to add a regression sample, blessing goldens after an intentional decoder change, and the frame-parser tests.
 
 ### Releases
 

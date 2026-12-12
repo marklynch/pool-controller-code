@@ -124,7 +124,7 @@ if [ -f test_replay.c ]; then
     echo "  Compiling: test_replay.c"
     echo "========================================"
 
-    if gcc -fno-common -Werror=override-init -I. -I.. ${SAN_CFLAGS[@]+"${SAN_CFLAGS[@]}"} -o ./run_replay test_replay.c ../main/message_decoder.c ../main/framing.c ../main/lighting_colors.c ../main/channel_states.c ../main/filter_pump_type.c ../main/pump_telemetry.c "${SHARED[@]}" 2>&1; then
+    if gcc -fno-common -Werror=override-init -I. -I.. ${SAN_CFLAGS[@]+"${SAN_CFLAGS[@]}"} -o ./run_replay test_replay.c decoder_mocks.c ../main/message_decoder.c ../main/framing.c ../main/lighting_colors.c ../main/channel_states.c ../main/filter_pump_type.c ../main/pump_telemetry.c "${SHARED[@]}" 2>&1; then
         if ./run_replay; then
             PASS=$((PASS + 1))
         else

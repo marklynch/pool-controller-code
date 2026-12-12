@@ -32,6 +32,28 @@ From VS Code inside the devcontainer: **Cmd+Shift+P → "Tasks: Run Task"** list
 - **Framing: run** — exercise the sliding-window frame parser against the goldens in `test/frames/`.
 - **Framing: bless goldens** — regenerate `test/frames/*_output.txt` from the current parser. Use after intentional framing changes, then review `git diff test/frames/` before committing.
 
+## Fuzzing
+
+`test/fuzz/` holds two [libFuzzer](https://llvm.org/docs/LibFuzzer.html) harnesses that feed the decoder millions of generated inputs, built with AddressSanitizer and UBSan. A fuzzer is coverage-guided: it keeps any mutated input that reaches code no earlier input did, and mutates further from there, so it works its way into each handler's length checks and value tables instead of guessing blindly. The tests above check the frames someone captured; fuzzing finds the ones nobody did.
+
+- **`fuzz_decoder.c`** reads its input as consecutive frames and repairs whatever the framing layer would reject: start and end bytes, frame type, LEN and both checksums. Every input reaches a handler.
+- **`fuzz_bus.c`** feeds its input through `framing.c` in UART-sized chunks, exactly as the bus task does, and decodes every frame it accepts. It tests the resync and length handling against malformed streams.
+
+Both decode each frame from a heap copy of exactly its length, so a read one byte past the end is reported (the bus task's larger stack buffer would hide it). State is reset between inputs, so a finding reproduces from its input alone, but frames within one input share it, as on the device.
+
+```bash
+test/fuzz/run_fuzz.sh            # both harnesses, 60 s each
+test/fuzz/run_fuzz.sh 600 bus    # one harness, 10 minutes
+```
+
+It needs a clang with libFuzzer. Linux's has it; Apple's doesn't, so on macOS use Homebrew's LLVM (`CC="$(brew --prefix llvm)/bin/clang" test/fuzz/run_fuzz.sh`) or run it in a Linux container. Everything it writes goes under `test/fuzz/out/` (ignored by git). The seeds are made on each run from `test/samples/` and `test/frames/` (`make_seeds.py`), and the corpus of inputs it discovers is kept between runs.
+
+When it finds something, it stops with the sanitizer's report and saves the input as `test/fuzz/out/findings/<harness>-crash-<hash>` (or `timeout-`, `oom-`). To reproduce it, run the harness on that file: `test/fuzz/out/build/fuzz_decoder test/fuzz/out/findings/decoder-crash-…`. Fix the bug, then add the frame to `test/samples/` (see below) so the replay test, which CI runs under the sanitizers too, guards against it coming back. `samples/serial_number_high_byte.txt` is the first.
+
+CI (`.github/workflows/fuzz.yml`) fuzzes each harness for 2 minutes on PRs that touch the decoder, framing or harnesses, and for 15 minutes weekly, carrying the corpus over between runs. A finding fails the run and is uploaded as an artifact.
+
+Fuzzing finds crashes, memory errors, undefined behaviour and hangs, not wrong decodes: a frame decoded into a plausible but incorrect value passes.
+
 ## Adding a regression sample
 
 1. Capture bus traffic into a log file (e.g. via the TCP debug port or `idf.py monitor`).
@@ -74,6 +96,8 @@ Then call it from `main()`.
 - `xTaskGetTickCount()` — returns a fixed value
 - `xSemaphoreTake()` / `xSemaphoreGive()` — no-ops that always succeed
 - `mqtt_publish_*()` — empty stubs; MQTT is disabled per-test via `enable_mqtt = false`
+
+The replay test and the fuzz harnesses share these no-op mocks in `test/decoder_mocks.c`, which includes the real headers so a changed signature fails the build. Unit tests that check what the decoder publishes keep spies of their own.
 
 ## Frame parser (sliding window) tests
 

@@ -32,33 +32,6 @@
 #include "../main/pool_state.h"
 #include "log_capture.h"
 
-/* ====================================================================== *
- * Mocks for hardware / framework dependencies                              *
- * ====================================================================== */
-
-uint32_t xTaskGetTickCount(void) { return 1000; }
-BaseType_t xSemaphoreTake(SemaphoreHandle_t s, TickType_t t) { (void)s; (void)t; return pdTRUE; }
-void xSemaphoreGive(SemaphoreHandle_t s) { (void)s; }
-
-void mqtt_publish_mode(const pool_state_t *s) { (void)s; }
-void mqtt_publish_mode_config(const pool_state_t *s) { (void)s; }
-void mqtt_publish_heater(const pool_state_t *s, int i) { (void)s; (void)i; }
-void mqtt_publish_gas_heater(const pool_state_t *s, int i) { (void)s; (void)i; }
-void mqtt_publish_heater_config(const pool_state_t *s, int i) { (void)s; (void)i; }
-void mqtt_publish_chlorinator(const pool_state_t *s) { (void)s; }
-void mqtt_publish_light(const pool_state_t *s, uint8_t z) { (void)s; (void)z; }
-void mqtt_publish_channel(const pool_state_t *s, uint8_t c) { (void)s; (void)c; }
-void mqtt_publish_valve(const pool_state_t *s, uint8_t v) { (void)s; (void)v; }
-void mqtt_publish_heater_setpoints(const pool_state_t *s, int i) { (void)s; (void)i; }
-void mqtt_publish_temperature_reading(const pool_state_t *s, int d, uint8_t i) { (void)s; (void)d; (void)i; }
-void mqtt_publish_favourite(const pool_state_t *s) { (void)s; }
-void mqtt_publish_resync(const pool_state_t *s) { (void)s; }
-void mqtt_publish_pump(const pool_state_t *s) { (void)s; }
-void mqtt_publish_service_mode(const pool_state_t *s) { (void)s; }
-void mqtt_publish_backwash(const pool_state_t *s) { (void)s; }
-
-void register_requester_notify(void) {}
-
 static pool_state_t              g_state;
 static message_decoder_context_t g_ctx;
 static int                       g_dummy_mutex;
