@@ -1,0 +1,180 @@
+name: ESP component updates
+
+# Dependabot and Renovate don't read idf_component.yml, so this does their
+# job for the ESP-IDF managed components and for ESP-IDF itself.
+#
+# components: re-resolves the managed components within the ranges in
+# main/idf_component.yml (idf.py update-dependencies). If dependencies.lock
+# changes, it builds the firmware with the new lock and, only if that
+# succeeds, opens or updates one PR on the deps/esp-components branch. A
+# major version is never picked up: the ranges are caret (^) ranges, and a
+# major bump usually changes the API, so it stays a manual change.
+#
+# A PR opened with GITHUB_TOKEN doesn't trigger other workflows, so the job
+# starts Build & Release and the SBOM scan on the PR branch itself
+# (workflow_dispatch is the one event GITHUB_TOKEN may trigger). Host tests
+# don't use the managed components, so they aren't needed for the PR.
+#
+# esp-idf: checks for a newer patch release in the ESP-IDF series that
+# build.yml uses, and opens an issue for it rather than a PR: a bump changes
+# build.yml and sbom.yml, the espressif/idf Docker image can lag behind the
+# release, and the release notes are worth reading first.
+#
+# Needs "Allow GitHub Actions to create and approve pull requests" on
+# (Settings > Actions > General), or the PR step fails.
+on:
+  schedule:
+    - cron: '47 5 * * 5'  # Fridays, 05:47 UTC, after the SBOM scan
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: esp-component-updates
+  cancel-in-progress: false
+
+env:
+  BRANCH: deps/esp-components
+
+jobs:
+  components:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # push the PR branch
+      pull-requests: write  # open or update the PR
+      actions: write        # start Build & Release and the SBOM scan on it
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Keep esp_idf_version in step with build.yml: the lock records the
+      # IDF version, so another version would change the lock by itself.
+      # The build runs only when the lock changed (no git needed in the
+      # container: the lock is compared with a copy taken before).
+      - name: Update components, and build if the lock changed
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.6
+          target: esp32c6
+          path: '.'
+          command: >-
+            cp dependencies.lock /tmp/dependencies.lock.before &&
+            idf.py update-dependencies &&
+            if cmp -s /tmp/dependencies.lock.before dependencies.lock;
+            then echo "dependencies.lock unchanged";
+            else idf.py build; fi
+
+      # The container runs as root, so the files it wrote are root-owned and
+      # the PR step couldn't switch branches over them.
+      - name: Check for a change
+        id: lock
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
+          if git diff --quiet -- dependencies.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "All managed components are already at the newest version their ranges allow." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          # "name version" for each locked dependency, before and after
+          versions() {
+            awk '/^dependencies:/ { d = 1; next } /^[^ ]/ { d = 0 }
+                 d && /^  [^ ]/ { n = $1; sub(/:$/, "", n) }
+                 d && /^    version:/ { print n, $2 }' | sort
+          }
+          git show HEAD:dependencies.lock | versions > /tmp/before.txt
+          versions < dependencies.lock > /tmp/after.txt
+          {
+            echo "Updates the ESP-IDF managed components in \`dependencies.lock\`, within the ranges in \`main/idf_component.yml\`:"
+            echo
+            echo "| Component | From | To |"
+            echo "|---|---|---|"
+            join -a 1 -a 2 -e '(none)' -o 0,1.2,2.2 /tmp/before.txt /tmp/after.txt |
+              awk '$2 != $3 { print "| `" $1 "` | " $2 " | " $3 " |" }'
+            echo
+            echo "The firmware built with the new lock before this PR was opened. Build & Release and the SBOM scan are started on this branch by the workflow (a PR opened by GitHub Actions doesn't trigger them itself), so their results show on this commit."
+            echo
+            echo "Read each component's changelog on https://components.espressif.com before merging, and flash-test changes to \`mdns\` or \`led_strip\` on a device."
+          } > /tmp/pr-body.md
+          cat /tmp/pr-body.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open or update the PR
+        id: pr
+        if: steps.lock.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1  # v8.1.3
+        with:
+          branch: ${{ env.BRANCH }}
+          delete-branch: true
+          add-paths: dependencies.lock
+          commit-message: Update the ESP-IDF managed components
+          title: Update the ESP-IDF managed components
+          body-path: /tmp/pr-body.md
+
+      - name: Start Build & Release and the SBOM scan on the PR branch
+        if: steps.pr.outputs.pull-request-operation == 'created' || steps.pr.outputs.pull-request-operation == 'updated'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh workflow run build.yml --ref "$BRANCH"
+          gh workflow run sbom.yml --ref "$BRANCH"
+
+  esp-idf:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write  # open an issue for a new release
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check for a newer ESP-IDF patch release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver() { sed -nE 's/^ *esp_idf_version: (v[0-9.]+) *$/\1/p' "$1" | head -n 1; }
+          current=$(ver .github/workflows/build.yml)
+          if [ -z "$current" ]; then
+            echo "::error::No esp_idf_version found in build.yml"
+            exit 1
+          fi
+          for f in sbom.yml components.yml; do
+            other=$(ver ".github/workflows/$f")
+            if [ "$other" != "$current" ]; then
+              echo "::warning::$f uses ESP-IDF $other but build.yml builds with $current"
+            fi
+          done
+          series=${current%.*}  # e.g. v5.5
+          latest=$(gh api "repos/espressif/esp-idf/releases?per_page=100" \
+              --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' |
+            grep -E "^${series//./\\.}\.[0-9]+$" | sort -V | tail -n 1)
+          newest=$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -n 1)
+          if [ -z "$latest" ] || [ "$newest" = "$current" ]; then
+            echo "Building with $current, the newest $series release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          title="ESP-IDF $latest is available (building with $current)"
+          echo "$title" >> "$GITHUB_STEP_SUMMARY"
+          open=$(gh issue list --state open --search "\"ESP-IDF $latest is available\" in:title" \
+            --json number --jq length)
+          if [ "$open" != "0" ]; then
+            echo "An issue for it is already open." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if docker manifest inspect "espressif/idf:$latest" > /dev/null 2>&1; then
+            image="The \`espressif/idf:$latest\` Docker image is published, so CI can build with it."
+          else
+            image="The \`espressif/idf:$latest\` Docker image isn't published yet, so CI can't build with it until it is."
+          fi
+          gh issue create --title "$title" --body-file - <<EOF
+          ESP-IDF [$latest](https://github.com/espressif/esp-idf/releases/tag/$latest) is out; the firmware is built with $current.
+
+          $image
+
+          To move to it:
+          - Set \`esp_idf_version\` to $latest in \`.github/workflows/build.yml\`, \`sbom.yml\` and \`components.yml\`
+          - Build, so \`dependencies.lock\` records the new IDF version, and commit the lock
+          - Update the minimum version in \`README.md\` and \`CLAUDE.md\` only if the firmware now needs something from this release
+
+          Read the release notes first, and check whether the SBOM scan's excluded CVEs in \`.github/sbom-vex.json\` still name the versions this release ships.
+          EOF
