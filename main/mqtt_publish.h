@@ -31,6 +31,11 @@ void mqtt_publish_temperature_reading(const pool_state_t *current_state, int dev
 // Publish heater state from pool state (index 0-based)
 void mqtt_publish_heater(const pool_state_t *current_state, int index);
 
+// Publish whether the heater's output is energised (heating_valid) to
+// pool/<id>/heater/<index>/heating/state, as HEATER_ACTION_HEATING / _IDLE.
+// Triggers the Heater <n> Action sensor's discovery lazily on first publish.
+void mqtt_publish_heater_heating(const pool_state_t *current_state, int index);
+
 // Publish gas heater detailed status (status, water_flow, locked_out, burner) as JSON
 // to pool/<id>/heater/<index>/gas_status/state. Called only when gas_heater_valid is set.
 void mqtt_publish_gas_heater(const pool_state_t *current_state, int index);

@@ -124,7 +124,17 @@ typedef enum {
 typedef struct {
     bool valid;
 
+    // The heater's on/off setting: register 0xE6 (Heater 1) / 0xE9 (Heater 2),
+    // the register the switch writes. It stays on while the thermostat holds
+    // the heater off at the setpoint; see `heating`.
     bool on;
+
+    // Whether the heater's power output is energised now (CMD 0x12 bit 0 from
+    // the Connect 8/10, for a Connect Inbuilt Heater 1 only). Clears when the
+    // water reaches the setpoint and sets again when it needs heat, with `on`
+    // unchanged.
+    bool heating;
+    bool heating_valid;
 
     // Temperature setpoints (per heater): 0xE7/0xE8 (Heater 1), 0xEA/0xEB (Heater 2)
     uint8_t pool_setpoint;     // °C

@@ -882,20 +882,24 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     cJSON_AddStringToObject(temperature, "scale", state->temp_scale_fahrenheit ? "Fahrenheit" : "Celsius");
     cJSON_AddItemToObject(root, "temperature", temperature);
 
-    // Heaters (configured heaters that have on/off state and/or setpoints)
+    // Heaters (configured heaters that have on/off state, heating and/or setpoints)
     cJSON *heaters_arr = cJSON_CreateArray();
     for (int i = 0; i < MAX_HEATERS; i++) {
         bool config_known;
         if (!heater_configured(state, i, &config_known)) {
             continue;
         }
-        if (!state->heaters[i].valid && !heater_setpoint_valid(&state->heaters[i])) {
+        if (!state->heaters[i].valid && !state->heaters[i].heating_valid &&
+            !heater_setpoint_valid(&state->heaters[i])) {
             continue;
         }
         cJSON *heater = cJSON_CreateObject();
         cJSON_AddNumberToObject(heater, "index", i);
         if (state->heaters[i].valid) {
             cJSON_AddStringToObject(heater, "state", state->heaters[i].on ? "On" : "Off");
+        }
+        if (state->heaters[i].heating_valid) {
+            cJSON_AddBoolToObject(heater, "heating", state->heaters[i].heating);
         }
         if (state->heaters[i].gas_heater_valid) {
             const pool_heater_t *h = &state->heaters[i];

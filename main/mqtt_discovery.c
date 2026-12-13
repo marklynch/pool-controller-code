@@ -512,6 +512,30 @@ void mqtt_publish_heater_discovery_single(int index)
     publish_heater_discovery(index);
 }
 
+void mqtt_publish_heater_heating_discovery_single(int index)
+{
+    char state_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "heater/%d/heating/state", index);
+
+    char uid[64];
+    entity_uid(uid, sizeof(uid), "heater_%d_action", index);
+
+    char display_name[32];
+    snprintf(display_name, sizeof(display_name), "Heater %d Action", index + 1);
+
+    // An enum sensor rather than a binary sensor, so it reads Heating / Idle:
+    // Home Assistant fixes a binary sensor's state labels by its class
+    cJSON *root = entity_begin(display_name);
+    cJSON_AddStringToObject(root, "device_class", "enum");
+    cJSON_AddStringToObject(root, "icon", "mdi:radiator");
+    cJSON_AddStringToObject(root, "state_topic", state_topic);
+    cJSON *options = cJSON_CreateArray();
+    cJSON_AddItemToArray(options, cJSON_CreateString(HEATER_ACTION_HEATING));
+    cJSON_AddItemToArray(options, cJSON_CreateString(HEATER_ACTION_IDLE));
+    cJSON_AddItemToObject(root, "options", options);
+    entity_finish(root, "sensor", uid, "heater_%d_action", index + 1);
+}
+
 // ======================================================
 // Gas Heater Detail Discovery
 // ======================================================
@@ -632,6 +656,7 @@ void mqtt_remove_heater_discovery(int index)
         const char *suffix;   // appended to "<prefix>_<mac>_heater_<index>"
     } HEATER_ENTITIES[] = {
         {"switch",        ""},
+        {"sensor",        "_action"},
         {"number",        "_pool_setpoint"},
         {"number",        "_spa_setpoint"},
         {"sensor",        "_gas_status"},

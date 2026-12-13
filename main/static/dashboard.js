@@ -57,7 +57,11 @@
           ? 'Pool ' + ht.pool_setpoint_f + '°F · Spa ' + ht.spa_setpoint_f + '°F'
           : 'Pool ' + ht.pool_setpoint + '°C · Spa ' + ht.spa_setpoint + '°C')
         : '';
-      r += row('Heater ' + (ht.index + 1), ht.state ? pill(ht.state) : '', sp);
+      // While On, whether the heater is heating now or holding at the setpoint
+      const run = ht.state === 'On' && 'heating' in ht
+        ? ' <span class="muted small">' + (ht.heating ? 'Heating' : 'Idle') + '</span>'
+        : '';
+      r += row('Heater ' + (ht.index + 1), (ht.state ? pill(ht.state) : '') + run, sp);
     });
     h += rows(r);
     if (h) out.push(card('temp', 'Temperature', h));

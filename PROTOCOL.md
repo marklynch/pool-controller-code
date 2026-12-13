@@ -719,7 +719,7 @@ Status broadcast emitted by multiple devices, each sending its own alongside its
 | Source                          | LENGTH | Payload shape                            | Status | Handler                       |
 |---------------------------------|--------|------------------------------------------|--------|-------------------------------|
 | `0x0050` Touchscreen            | `0x0E` | 2 bytes — `{flags, 00}`; `01`/`05`/`09` observed in byte 10 | ⚠️     | `handle_touchscreen_status`   |
-| `0x0062` Connect 10 Controller  | `0x0F` | 3 bytes — unknown + heater state/service mode + unknown | ⚠️     | `handle_heater`               |
+| `0x0062` Connect 10 Controller  | `0x0F` | 3 bytes — unknown + heater output/service mode + unknown | ⚠️     | `handle_heater`               |
 | `0x0070` Genus Heater           | `0x10` | 4 bytes — `{00, status, 00, 00}`         | ⚠️     | `handle_genus_heater_status`  |
 | `0x0071` Viron / `0x0072` HiNRG / `0x0074` ICI Gas Heater | `0x10` | 4 bytes — `{00, status, 00, 00}` | ✅     | `handle_gas_heater_status`    |
 | `0x0081` VX 11S v3 Salt Chlorinator | `0x0D` | 1 byte — always `00` observed       | ⚠️     | `handle_vx11s_status`         |
@@ -763,14 +763,14 @@ On ninkasi and skymuster the value moves between `0x01` and `0x09` with the Filt
 
 #### Connect 10 Controller (`0x0062`) ⚠️
 
-Broadcast by the main controller (`0x0062`) reporting the inbuilt heater's on/off state and the controller's service mode.
+Broadcast by the main controller (`0x0062`) reporting whether it is powering the inbuilt heater and the controller's service mode.
 
 **Examples:**
 
 ```
-02 00 62 FF FF 80 00 12 0F 03 00 01 08 09 03   Heater On
-02 00 62 FF FF 80 00 12 0F 03 00 00 08 08 03   Heater Off
-02 00 62 FF FF 80 00 12 0F 03 00 02 08 0A 03   Service Mode (heater off)
+02 00 62 FF FF 80 00 12 0F 03 00 01 08 09 03   Heater output on (heating)
+02 00 62 FF FF 80 00 12 0F 03 00 00 08 08 03   Heater output off
+02 00 62 FF FF 80 00 12 0F 03 00 02 08 0A 03   Service Mode (heater output off)
                               ^^ Unknown (0x00 or 0x04 observed)
                                  ^^ Status bitfield
                                     ^^ Unknown (0x00 or 0x08 observed)
@@ -780,7 +780,7 @@ Broadcast by the main controller (`0x0062`) reporting the inbuilt heater's on/of
 
 - Byte 10: Unknown — `0x00` on most installs; `0x04` on the skymuster install (HiNRG gas heater `0x0072`), including while that external heater was running with the heater bit in byte 11 still clear ⚠️
 - Byte 11: Status bitfield:
-  - Bit 0: Heater state (`0` = Off, `1` = On)
+  - Bit 0: Heater output (`0` = off, `1` = powered, i.e. heating). Not the heater's on/off setting, which is register [`0xE6`](#heater-control-register-0xe6-slot-0x00-): with the heater On, the bit clears when the water reaches the setpoint and sets again when it needs heat, while `0xE6` stays On. Switching the heater Off clears it too.
   - Bit 1: Service mode (`0` = Off, `1` = On)
   - Bit 2: Dedicated Solar output active, correlated with physical pump stop/start on a Connect 10 (2026-10-18 capture): payload `00 00 00` stopped, `00 04 00` running under Auto and On, then `00 00 00` stopped again.
   - Bits 3–7: Unknown
@@ -1668,7 +1668,7 @@ Broadcast from the Touchscreen (`0x0050`) carrying system configuration includin
   - Bit 6:
   - Bit 5:
   - Bit 4: `0` = Celsius, `1` = Fahrenheit
-  - Bit 3: `0` = heater Off, `1` = heater currently On (live state, not a config flag)
+  - Bit 3: `0` = heater Off, `1` = heater On — the on/off setting, as register [`0xE6`](#heater-control-register-0xe6-slot-0x00-); it stays set while the thermostat holds the heater off at the setpoint
   - Bit 2: `0` = 1° temperature step, `1` = 2° temperature step
   - Bit 1: `0` = heat, `1` = cooler-only
   - Bit 0: Unknown — always `1` in observed samples
@@ -2602,7 +2602,7 @@ Turns Heater 1 on or off (register `0xE6`). Heater 2 uses the analogous register
 **Notes:**
 
 - Unlike light zones (slot `0x01`), the heater uses slot `0x00`.
-- The controller will respond with an updated heater state via the Connect 10 Controller variant of [0x12 — Device Status](#0x12--device-status-️).
+- The Touchscreen answers a write with a `0xE6` broadcast of the new value. With a Connect Inbuilt heater, the Connect 10 Controller variant of [0x12 — Device Status](#0x12--device-status-️) then reports whether the heater output is powered; that follows the thermostat, not this setting.
 - An ICI gas heater (`0x0074`) answers [0x39](#0x39--register-read-request-) reads of `0xE6` itself. The Touchscreen's [0x1A Heater Toggle Command](#0x1a--heater-toggle-command-) also changes the value.
 
 #### Internet Gateway WiFi Credentials (Register `0xD0`–`0xD1`, Slot `0x07`) ✅

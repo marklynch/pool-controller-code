@@ -56,6 +56,7 @@ void mqtt_publish_temperature_reading(const pool_state_t *state, int dev_idx, ui
 }
 void mqtt_publish_heater(const pool_state_t *state, int index) {}
 void mqtt_publish_gas_heater(const pool_state_t *state, int index) {}
+void mqtt_publish_heater_heating(const pool_state_t *state, int index) {}
 static int heater_config_publishes = 0;
 static int last_heater_config_index = -1;
 void mqtt_publish_heater_config(const pool_state_t *state, int index)
@@ -671,8 +672,10 @@ void test_decode_heater_on(void)
     bool decoded = decode_message(msg, sizeof(msg), &test_ctx);
 
     TEST_ASSERT(decoded, "Heater message should be decoded");
-    TEST_ASSERT(test_pool_state.heaters[0].on, "Heater should be ON");
-    TEST_ASSERT(test_pool_state.heaters[0].valid, "Heater valid flag should be set");
+    TEST_ASSERT(test_pool_state.heaters[0].heating, "Heater output should be energised");
+    TEST_ASSERT(test_pool_state.heaters[0].heating_valid, "Heater heating flag should be set");
+    TEST_ASSERT(!test_pool_state.heaters[0].valid,
+                "The controller's heater bit is not the on/off setting");
 }
 
 /**
@@ -761,8 +764,37 @@ void test_decode_heater_off(void)
     bool decoded = decode_message(msg, sizeof(msg), &test_ctx);
 
     TEST_ASSERT(decoded, "Heater OFF message should be decoded");
-    TEST_ASSERT(!test_pool_state.heaters[0].on, "Heater should be OFF");
-    TEST_ASSERT(test_pool_state.heaters[0].valid, "Heater valid flag should be set");
+    TEST_ASSERT(!test_pool_state.heaters[0].heating, "Heater output should be off");
+    TEST_ASSERT(test_pool_state.heaters[0].heating_valid, "Heater heating flag should be set");
+}
+
+/**
+ * Test: Heater 1's on/off setting comes from register 0xE6, and the Connect
+ * 8/10's heater bit dropping at the setpoint leaves it On.
+ * From a capture: 0xE6 On, then 02 00 62 ... 12 0F 03 00 00 08 08 03 when the
+ * water reached the 37°C spa setpoint.
+ */
+void test_heater1_setting_survives_setpoint_reached(void)
+{
+    init_test_context();
+    set_heater_config(HEATER1_TYPE_CONNECT_INBUILT, false);
+
+    uint8_t state_on[] = {0xE6, 0x00, 0x01};
+    decode_test_frame(0x50, 0x38, state_on, sizeof(state_on));
+    TEST_ASSERT(test_pool_state.heaters[0].valid && test_pool_state.heaters[0].on,
+                "Register 0xE6 On should set Heater 1 On");
+
+    uint8_t heating[] = {0x00, 0x01, 0x08};
+    decode_test_frame(0x62, 0x12, heating, sizeof(heating));
+    uint8_t at_setpoint[] = {0x00, 0x00, 0x08};
+    decode_test_frame(0x62, 0x12, at_setpoint, sizeof(at_setpoint));
+    TEST_ASSERT(test_pool_state.heaters[0].on, "Heater 1 should stay On at the setpoint");
+    TEST_ASSERT(test_pool_state.heaters[0].heating_valid && !test_pool_state.heaters[0].heating,
+                "Heater 1 output should be off at the setpoint");
+
+    uint8_t state_off[] = {0xE6, 0x00, 0x00};
+    decode_test_frame(0x50, 0x38, state_off, sizeof(state_off));
+    TEST_ASSERT(!test_pool_state.heaters[0].on, "Register 0xE6 Off should set Heater 1 Off");
 }
 
 /**
@@ -786,7 +818,7 @@ void test_decode_heater_bit_ignored_until_type_known(void)
     bool decoded = decode_message(msg, sizeof(msg), &test_ctx);
 
     TEST_ASSERT(decoded, "Controller status should be decoded");
-    TEST_ASSERT(!test_pool_state.heaters[0].valid, "Heater 1 should stay unset before 0xC8 arrives");
+    TEST_ASSERT(!test_pool_state.heaters[0].heating_valid, "Heater 1 should stay unset before 0xC8 arrives");
     TEST_ASSERT(test_pool_state.service_mode_valid && test_pool_state.service_mode,
                 "Service mode should still be set");
 }
@@ -825,6 +857,8 @@ void test_decode_heater_bit_ignored_for_genus(void)
 
     TEST_ASSERT(test_pool_state.heaters[0].valid && test_pool_state.heaters[0].on,
                 "Heater 1 should stay ON from the Genus heater's own status");
+    TEST_ASSERT(!test_pool_state.heaters[0].heating_valid,
+                "The controller's heater bit should not describe a Genus heater");
 }
 
 /**
@@ -2453,7 +2487,7 @@ static void test_solar_mode_and_output_are_independent(void)
                 "Controller Solar bit is documented");
     TEST_ASSERT(test_pool_state.channels[1].state == 0 && test_pool_state.channels[1].active,
                 "Mode Off does not overwrite a still-active physical output report");
-    TEST_ASSERT(!test_pool_state.heaters[0].valid,
+    TEST_ASSERT(!test_pool_state.heaters[0].heating_valid,
                 "Solar sample does not bypass heater configuration guards");
     uint8_t mask[] = {0x80};
     decode_test_frame(0x50, 0x0D, mask, sizeof(mask));
@@ -2479,7 +2513,7 @@ static void test_solar_mode_and_output_are_independent(void)
     set_heater_config(HEATER1_TYPE_CONNECT_INBUILT, false);
     status[1] = 7;
     decode_test_frame(0x62, 0x12, status, sizeof(status));
-    TEST_ASSERT(test_pool_state.heaters[0].on && test_pool_state.service_mode && test_pool_state.solar_active,
+    TEST_ASSERT(test_pool_state.heaters[0].heating && test_pool_state.service_mode && test_pool_state.solar_active,
                 "Combined heater/service/Solar bits remain independent");
     before = unknown_buffer_record_count;
     status[1] = 8;
@@ -2560,6 +2594,7 @@ int main(void)
     test_temperature_samples_are_independent();
     test_decode_heater_on();
     test_decode_heater_off();
+    test_heater1_setting_survives_setpoint_reached();
     test_decode_heater_bit_ignored_until_type_known();
     test_decode_heater_bit_ignored_for_genus();
 

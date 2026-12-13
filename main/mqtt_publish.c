@@ -45,6 +45,7 @@ static struct {
     bool valves[MAX_VALVE_SLOTS];
     bool heaters[MAX_HEATERS];
     bool gas_heaters[MAX_HEATERS];
+    bool heater_heating[MAX_HEATERS];
     bool heater_setpoints[MAX_HEATERS];
     bool favourite;
     bool temp_sensors[MAX_SEEN_DEVICES][2];   // [dev_idx][sensor_index-1]
@@ -332,6 +333,38 @@ void mqtt_publish_heater(const pool_state_t *current_state, int index)
     ESP_LOGI(TAG, "Published heater %d: %s", index, payload);
 }
 
+void mqtt_publish_heater_heating(const pool_state_t *current_state, int index)
+{
+    if (index < 0 || index >= MAX_HEATERS) {
+        return;
+    }
+    if (!heater_publishable(current_state, index)) {
+        return;
+    }
+
+    const pool_heater_t *heater = &current_state->heaters[index];
+    pool_heater_t *last = &s_last_published_state.heaters[index];
+    if (last->heating_valid && last->heating == heater->heating) {
+        return;
+    }
+
+    if (!s_discovery_published.heater_heating[index]) {
+        mqtt_publish_heater_heating_discovery_single(index);
+        s_discovery_published.heater_heating[index] = true;
+    }
+
+    char topic[MQTT_TOPIC_MAX];
+    mqtt_topic(topic, sizeof(topic), "heater/%d/heating/state", index);
+
+    const char *payload = heater->heating ? HEATER_ACTION_HEATING : HEATER_ACTION_IDLE;
+    mqtt_publish(topic, payload, 0, true);
+
+    last->heating = heater->heating;
+    last->heating_valid = true;
+
+    ESP_LOGI(TAG, "Published heater %d heating: %s", index, payload);
+}
+
 void mqtt_publish_gas_heater(const pool_state_t *current_state, int index)
 {
     if (index < 0 || index >= MAX_HEATERS) {
@@ -414,6 +447,7 @@ void mqtt_publish_heater_config(const pool_state_t *current_state, int index)
         mqtt_remove_heater_discovery(index);
         s_discovery_published.heaters[index]          = false;
         s_discovery_published.gas_heaters[index]      = false;
+        s_discovery_published.heater_heating[index]   = false;
         s_discovery_published.heater_setpoints[index] = false;
         memset(&s_last_published_state.heaters[index], 0, sizeof(s_last_published_state.heaters[index]));
         return;
@@ -423,6 +457,9 @@ void mqtt_publish_heater_config(const pool_state_t *current_state, int index)
     const pool_heater_t *heater = &current_state->heaters[index];
     if (heater->valid) {
         mqtt_publish_heater(current_state, index);
+    }
+    if (heater->heating_valid) {
+        mqtt_publish_heater_heating(current_state, index);
     }
     if (heater_setpoint_valid(heater)) {
         mqtt_publish_heater_setpoints(current_state, index);
