@@ -82,10 +82,25 @@ static const struct {
 _Static_assert(MAX_HEATERS == 2,
                "HEATER_SETPOINT_REGS needs an entry per heater circuit");
 
+// Each heater's on/off setting register (slot 0x00), indexed by heater. How
+// often the Touchscreen sends one unprompted varies by install, from about
+// once a minute to about every 8 minutes, and with a second heater configured
+// its register cycle carries Heater 2's registers instead of Heater 1's, so
+// without a read a heater's switch state can stay unknown for minutes, or
+// for good.
+static const uint8_t HEATER_STATE_REGS[MAX_HEATERS] = {
+    REG_ID_HEATER1_ONOFF, REG_ID_HEATER2_ONOFF,
+};
+_Static_assert(MAX_HEATERS == 2,
+               "HEATER_STATE_REGS needs an entry per heater");
+
 // Sweeps spent asking for each setpoint register, indexed as
 // HEATER_SETPOINT_REGS. Task-local state: only ever touched from
 // register_requester_task().
 static uint8_t s_heater_setpoint_attempts[HEATER_SETPOINT_REG_COUNT];
+// Sweeps that have asked for each heater's on/off setting, capped like the
+// setpoints at HEATER_SETPOINT_MAX_ATTEMPTS. Task-local, like the above.
+static uint8_t s_heater_state_attempts[MAX_HEATERS];
 
 static bool mode_known(void)
 {
@@ -136,6 +151,7 @@ static void register_requester_task(void *arg)
         bool fav_name_valid[MAX_FAVOURITES] = {0};
         bool heater_pool_setpoint_valid[MAX_HEATERS] = {0};
         bool heater_spa_setpoint_valid[MAX_HEATERS] = {0};
+        bool heater_state_valid[MAX_HEATERS] = {0};
         bool heater_is_configured[MAX_HEATERS] = {0};
         bool heater_config_known[MAX_HEATERS] = {0};
         bool separate_modes_known = false;
@@ -170,6 +186,7 @@ static void register_requester_task(void *arg)
             for (int i = 0; i < MAX_HEATERS; i++) {
                 heater_pool_setpoint_valid[i] = s_state->heaters[i].pool_setpoint_valid;
                 heater_spa_setpoint_valid[i]  = s_state->heaters[i].spa_setpoint_valid;
+                heater_state_valid[i]         = s_state->heaters[i].valid;
                 heater_is_configured[i] = heater_configured(s_state, i, &heater_config_known[i]);
             }
             separate_modes_known = s_state->separate_pool_spa_modes_valid;
@@ -292,6 +309,19 @@ static void register_requester_task(void *arg)
                          s_heater_setpoint_attempts[i], HEATER_SETPOINT_MAX_ATTEMPTS);
                 send_request(HEATER_SETPOINT_REGS[i].reg_id, 0x00,
                              HEATER_SETPOINT_REGS[i].desc);
+            }
+
+            // Request each configured heater's missing on/off setting.
+            for (int i = 0; i < MAX_HEATERS; i++) {
+                if (!heater_is_configured[i] || heater_state_valid[i]) continue;
+                if (s_heater_state_attempts[i] >= HEATER_SETPOINT_MAX_ATTEMPTS) continue;
+                s_heater_state_attempts[i]++;
+
+                char desc[24];
+                snprintf(desc, sizeof(desc), "heater %d state", i + 1);
+                ESP_LOGI(TAG, "Requesting missing %s (attempt %d/%d)", desc,
+                         s_heater_state_attempts[i], HEATER_SETPOINT_MAX_ATTEMPTS);
+                send_request(HEATER_STATE_REGS[i], 0x00, desc);
             }
         }
 

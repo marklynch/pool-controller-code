@@ -68,6 +68,14 @@ void mqtt_publish_valve_discovery_single(int valve_num, const char *valve_name);
 // Publish individual heater discovery (called when heater first publishes state)
 void mqtt_publish_heater_discovery_single(int index);
 
+// States of a heater's Action sensor: whether its output is energised now
+#define HEATER_ACTION_HEATING "Heating"
+#define HEATER_ACTION_IDLE    "Idle"
+
+// Publish a heater's Action enum sensor (HEATER_ACTION_HEATING / _IDLE),
+// reading the "action" field of pool/<id>/heater/<n>/action/state.
+void mqtt_publish_heater_heating_discovery_single(int index);
+
 // Publish gas heater detail discovery: status sensor, water_flow/locked_out binary
 // sensors, and burner sensor — all reading from pool/<id>/heater/<n>/gas_status/state.
 void mqtt_publish_gas_heater_discovery_single(int index);
@@ -77,7 +85,7 @@ void mqtt_publish_gas_heater_discovery_single(int index);
 // published and the spa one retracted, as without separate pool and spa modes.
 void mqtt_publish_heater_setpoint_discovery_single(int index, bool include_spa);
 
-// Retract all of a heater's entities (switch, setpoint numbers, gas heater
+// Retract all of a heater's entities (switch, Action sensor, setpoint numbers, gas heater
 // detail sensors), for a heater the configuration registers say isn't configured.
 void mqtt_remove_heater_discovery(int index);
 

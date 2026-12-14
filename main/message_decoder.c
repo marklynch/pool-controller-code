@@ -796,9 +796,12 @@ static bool handle_heater_water_temp_register(
 }
 
 /**
- * Handler: Heater 1 state register-response broadcast
- * Register 0xE6, Slot 0x00. Log-only — authoritative state still flows through
- * the CMD 0x12 path (handle_heater) which updates pool_state->heaters[0].
+ * Handler: Heater 1 state
+ * Register 0xE6, Slot 0x00 (0x00=Off, 0x01=On): the on/off setting, the
+ * register the Heater 1 switch writes. Answered by the Touchscreen, or by a
+ * Genus (smart-control) heater itself. A Connect Inbuilt heater's CMD 0x12
+ * bit from the Connect 8/10 is not the setting but whether the output is
+ * energised (heaters[0].heating): it drops at the setpoint while this stays On.
  */
 static bool handle_heater1_state(
     const uint8_t *data, int len,
@@ -816,6 +819,15 @@ static bool handle_heater1_state(
     // Only Off (0x00) and On (0x01) are documented; flag anything else for research.
     if (state >= 0x02) {
         record_undocumented(data, len);
+    }
+
+    if (!state_lock(ctx, "heater 1 state")) return true;
+    ctx->pool_state->heaters[0].on = (state != 0);
+    ctx->pool_state->heaters[0].valid = true;
+    state_unlock(ctx, true);
+
+    if (ctx->enable_mqtt) {
+        mqtt_publish_heater(ctx->pool_state, 0);
     }
 
     return true;
@@ -898,8 +910,8 @@ static bool handle_mode_register(
 
 /**
  * Handler: Heater 2 state
- * Register 0xE9, Slot 0x00 (0x00=Off, 0x01=On). Authoritative state source for
- * Heater 2 (heaters[1]); Heater 1 (heaters[0]) is driven by CMD 0x12 instead.
+ * Register 0xE9, Slot 0x00 (0x00=Off, 0x01=On): Heater 2's on/off setting, as
+ * 0xE6 is Heater 1's.
  */
 static bool handle_heater2_state(
     const uint8_t *data, int len,
@@ -1501,14 +1513,16 @@ static bool handle_heater_temp_setting(
 /**
  * Handler: Connect 8/10 Controller device status (CMD 0x12, source 0x0062)
  *
- * The controller's own view of Heater 1. Its heater bit is used only when
- * register 0xC8 says Heater 1 is Connect Inbuilt, i.e. powered through a
- * controller channel that the controller switches. A Genus (smart-control)
- * heater (Genus 0x0070, Viron 0x0071, HiNRG 0x0072, ICI 0x0074) reports its
- * own CMD 0x12 status, which is authoritative: this bit has been observed
- * stuck at 0 for the whole time such a heater was running (payload
- * `04 00 00`). Before 0xC8 has been received the bit is not used. Service
- * mode comes from here either way.
+ * Its heater bit says whether the controller is powering Heater 1 now
+ * (heaters[0].heating), not the heater's on/off setting (register 0xE6): with
+ * the heater On it clears when the water reaches the setpoint and sets again
+ * when it needs heat. It is used only when register 0xC8 says Heater 1 is
+ * Connect Inbuilt, i.e. powered through a controller channel that the
+ * controller switches. A Genus (smart-control) heater (Genus 0x0070, Viron
+ * 0x0071, HiNRG 0x0072, ICI 0x0074) reports its own CMD 0x12 status instead:
+ * this bit has been observed stuck at 0 for the whole time such a heater was
+ * running (payload `04 00 00`). Before 0xC8 has been received the bit is not
+ * used. Service mode comes from here either way.
  */
 static bool handle_heater(
     const uint8_t *data, int len,
@@ -1519,13 +1533,13 @@ static bool handle_heater(
     if (payload_len < 2) return false;
 
     uint8_t status = payload[1];
-    bool heater_on    = (status & 0x01) != 0;
+    bool heating      = (status & 0x01) != 0;
     bool service_mode = (status & 0x02) != 0;
     // Captured against physical stop/start: clears when Solar stops, sets in
     // Auto when the pump starts, and stays set when Auto changes to On.
     bool solar_active = (status & 0x04) != 0;
     ESP_LOGI(TAG, "%s Heater - %s, Service mode - %s, Solar output - %s",
-             addr_info, heater_on ? "On" : "Off", service_mode ? "On" : "Off",
+             addr_info, heating ? "On" : "Off", service_mode ? "On" : "Off",
              solar_active ? "Active" : "Inactive");
 
     // Flag undocumented field values for protocol research (PROTOCOL.md 0x12,
@@ -1546,8 +1560,8 @@ static bool handle_heater(
     bool heater_is_ours = ctx->pool_state->heater1_type_valid &&
                           ctx->pool_state->heater1_type == HEATER1_TYPE_CONNECT_INBUILT;
     if (heater_is_ours) {
-        ctx->pool_state->heaters[0].on = heater_on;
-        ctx->pool_state->heaters[0].valid = true;
+        ctx->pool_state->heaters[0].heating = heating;
+        ctx->pool_state->heaters[0].heating_valid = true;
     }
     ctx->pool_state->service_mode = service_mode;
     ctx->pool_state->service_mode_valid = true;
@@ -1565,7 +1579,7 @@ static bool handle_heater(
 
     if (ctx->enable_mqtt) {
         if (heater_is_ours) {
-            mqtt_publish_heater(ctx->pool_state, 0);
+            mqtt_publish_heater_heating(ctx->pool_state, 0);
         }
         mqtt_publish_service_mode(ctx->pool_state);
         for (int i = 0; i < solar_count; i++) {
@@ -4396,10 +4410,7 @@ static const register_handler_t REGISTER_HANDLERS[] = {
     // Pool/Spa mode (slot 0x00, register 0x65): same encoding as CMD 0x14
     {REG_ID_MODE,                   REG_ID_MODE,                    0x00, handle_mode_register,         "Mode"},
 
-    // Heater 1 state (slot 0x00, register 0xE6) — touchscreen register-response broadcast.
-    // The CMD 0x12 broadcast from 0x0062 is the authoritative state source that updates
-    // pool_state->heaters[0]; this entry just names the register-response broadcast so it
-    // stops being logged as "Unhandled register".
+    // Heater 1 state (slot 0x00, register 0xE6): the on/off setting
     {REG_ID_HEATER1_ONOFF,          REG_ID_HEATER1_ONOFF,          0x00, handle_heater1_state,         "Heater 1 State"},
 
     // Heater 1 setpoints (slot 0x00, registers 0xE7=Pool, 0xE8=Spa)
