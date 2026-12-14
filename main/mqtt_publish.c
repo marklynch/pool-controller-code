@@ -354,15 +354,19 @@ void mqtt_publish_heater_heating(const pool_state_t *current_state, int index)
     }
 
     char topic[MQTT_TOPIC_MAX];
-    mqtt_topic(topic, sizeof(topic), "heater/%d/heating/state", index);
+    mqtt_topic(topic, sizeof(topic), "heater/%d/action/state", index);
 
-    const char *payload = heater->heating ? HEATER_ACTION_HEATING : HEATER_ACTION_IDLE;
+    // JSON so that the heater's switch can carry it as an attribute too, for
+    // a dashboard tile's state_content, as a channel carries "running"
+    char payload[32];
+    snprintf(payload, sizeof(payload), "{\"action\":\"%s\"}",
+             heater->heating ? HEATER_ACTION_HEATING : HEATER_ACTION_IDLE);
     mqtt_publish(topic, payload, 0, true);
 
     last->heating = heater->heating;
     last->heating_valid = true;
 
-    ESP_LOGI(TAG, "Published heater %d heating: %s", index, payload);
+    ESP_LOGI(TAG, "Published heater %d action: %s", index, payload);
 }
 
 void mqtt_publish_gas_heater(const pool_state_t *current_state, int index)

@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- Added a **Heater 1 Action** sensor in Home Assistant for a Connect Inbuilt heater, reading Heating or Idle: whether the controller is powering the heater now (CMD `0x12` bit 0 from the Connect 8/10). The dashboard shows the same next to a heater that is On
+- Added a **Heater 1 Action** sensor in Home Assistant for a Connect Inbuilt heater, reading Heating or Idle: whether the controller is powering the heater now (CMD `0x12` bit 0 from the Connect 8/10). The Heater 1 switch carries it as an `action` attribute, so a tile card can show it with `state_content`, as Filter and Cleaning show `running`. The dashboard shows the same next to a heater that is On
 ### Changed
 ### Fixed
 - Fixed the Heater 1 switch turning off in Home Assistant whenever a Connect Inbuilt heater reached its setpoint, and back on when it started heating again. The switch now follows the heater's on/off setting (register `0xE6`), which is read at startup when no Internet Gateway is present; the Connect 8/10's heater bit, which it followed before, says whether the heater is powered and now drives the Heater 1 Action sensor. PROTOCOL.md now describes that bit, and the CMD `0x26` heater bit, accordingly

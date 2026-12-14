@@ -490,6 +490,8 @@ static void publish_heater_discovery(int index)
     char command_topic[MQTT_TOPIC_MAX];
     mqtt_topic(state_topic, sizeof(state_topic), "heater/%d/state", index);
     mqtt_topic(command_topic, sizeof(command_topic), "heater/%d/set", index);
+    char action_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(action_topic, sizeof(action_topic), "heater/%d/action/state", index);
 
     char uid[64];
     entity_uid(uid, sizeof(uid), "heater_%d", index);
@@ -503,6 +505,10 @@ static void publish_heater_discovery(int index)
     cJSON_AddStringToObject(root, "command_topic", command_topic);
     cJSON_AddStringToObject(root, "payload_on", "ON");
     cJSON_AddStringToObject(root, "payload_off", "OFF");
+    // The Action sensor's "action" (Heating / Idle) as an attribute, so a
+    // tile card on the switch can show it, as a channel shows "running".
+    // Only a heater that reports it (Connect Inbuilt) publishes this topic.
+    cJSON_AddStringToObject(root, "json_attributes_topic", action_topic);
     entity_finish(root, "switch", uid, "heater_%d", index + 1);
 }
 
@@ -515,7 +521,7 @@ void mqtt_publish_heater_discovery_single(int index)
 void mqtt_publish_heater_heating_discovery_single(int index)
 {
     char state_topic[MQTT_TOPIC_MAX];
-    mqtt_topic(state_topic, sizeof(state_topic), "heater/%d/heating/state", index);
+    mqtt_topic(state_topic, sizeof(state_topic), "heater/%d/action/state", index);
 
     char uid[64];
     entity_uid(uid, sizeof(uid), "heater_%d_action", index);
@@ -529,6 +535,7 @@ void mqtt_publish_heater_heating_discovery_single(int index)
     cJSON_AddStringToObject(root, "device_class", "enum");
     cJSON_AddStringToObject(root, "icon", "mdi:radiator");
     cJSON_AddStringToObject(root, "state_topic", state_topic);
+    cJSON_AddStringToObject(root, "value_template", "{{ value_json.action }}");
     cJSON *options = cJSON_CreateArray();
     cJSON_AddItemToArray(options, cJSON_CreateString(HEATER_ACTION_HEATING));
     cJSON_AddItemToArray(options, cJSON_CreateString(HEATER_ACTION_IDLE));

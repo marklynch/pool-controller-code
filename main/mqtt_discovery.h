@@ -73,7 +73,7 @@ void mqtt_publish_heater_discovery_single(int index);
 #define HEATER_ACTION_IDLE    "Idle"
 
 // Publish a heater's Action enum sensor (HEATER_ACTION_HEATING / _IDLE),
-// reading pool/<id>/heater/<n>/heating/state.
+// reading the "action" field of pool/<id>/heater/<n>/action/state.
 void mqtt_publish_heater_heating_discovery_single(int index);
 
 // Publish gas heater detail discovery: status sensor, water_flow/locked_out binary
