@@ -171,9 +171,9 @@ LEFT JOIN devices d
  AND d.last_seen  >= w.week_start
 GROUP BY w.week_start ORDER BY w.week_start;
 
--- Active installs per week by release, one row per week and release with
--- zeros filled in, ready to chart. Same caveats as above; a device that
--- upgrades during a week counts once, under the latest release it ran.
+-- Active installs per week by release, one row per week and release that
+-- had any. Same caveats as above; a device that upgrades during a week
+-- counts once, under the latest release it ran.
 WITH RECURSIVE weeks(week_start) AS (
   SELECT unixepoch((SELECT MIN(first_seen) FROM device_versions),
                    'unixepoch', 'start of day', '-6 days', 'weekday 1')
@@ -191,18 +191,13 @@ active AS (
   FROM weeks w
   JOIN r
     ON r.first_seen < w.week_start + 7*86400
-   AND r.last_seen  >= w.week_start),
-v AS (SELECT DISTINCT clean_version FROM r)
-SELECT date(w.week_start, 'unixepoch') AS week, v.clean_version AS version,
-       COUNT(a.id) AS devices
-FROM weeks w
-CROSS JOIN v
-LEFT JOIN active a
-  ON a.week_start = w.week_start
- AND a.clean_version = v.clean_version
- AND a.rn = 1
-GROUP BY w.week_start, v.clean_version
-ORDER BY w.week_start, v.clean_version;
+   AND r.last_seen  >= w.week_start)
+SELECT date(week_start, 'unixepoch') AS week, clean_version AS version,
+       COUNT(*) AS devices
+FROM active
+WHERE rn = 1
+GROUP BY week_start, clean_version
+ORDER BY week_start, clean_version;
 
 -- Debugging: active installs not running a release build (dev builds, or
 -- versions that didn't parse), by full version string
