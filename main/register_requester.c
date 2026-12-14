@@ -82,10 +82,12 @@ static const struct {
 _Static_assert(MAX_HEATERS == 2,
                "HEATER_SETPOINT_REGS needs an entry per heater circuit");
 
-// Each heater's on/off setting register (slot 0x00), indexed by heater. The
-// Touchscreen's register cycle carries only one heater's registers, and only
-// about every 8 minutes, so without a read a heater's switch state can stay
-// unknown for that long, or for good.
+// Each heater's on/off setting register (slot 0x00), indexed by heater. How
+// often the Touchscreen sends one unprompted varies by install, from about
+// once a minute to about every 8 minutes, and with a second heater configured
+// its register cycle carries Heater 2's registers instead of Heater 1's, so
+// without a read a heater's switch state can stay unknown for minutes, or
+// for good.
 static const uint8_t HEATER_STATE_REGS[MAX_HEATERS] = {
     REG_ID_HEATER1_ONOFF, REG_ID_HEATER2_ONOFF,
 };
