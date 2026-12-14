@@ -310,6 +310,7 @@ static const char DASHBOARD_PAGE_HEAD[] =
     "<div class='chips'>";
 
 static const char DASHBOARD_PAGE_BODY[] =
+    "<span id='clock-chip' class='chip' hidden></span>"
     "<a id='fw-chip' class='chip' href='/update' hidden></a>"
     "</div>"
     "<div id='err' role='alert' data-variant='danger' hidden class='mb-4'></div>"
@@ -339,7 +340,10 @@ static esp_err_t home_get_handler(httpd_req_t *req)
     send_str(req, "</a>");
 
     send_str(req, DASHBOARD_PAGE_BODY);
-    send_page_script(req, "dashboard", " data-refresh-ms='" STR(WEB_DASHBOARD_REFRESH_MS) "'");
+    send_page_script(req, "dashboard",
+                     " data-refresh-ms='" STR(WEB_DASHBOARD_REFRESH_MS) "'"
+                     " data-stale-s='" STR(WEB_DASHBOARD_STALE_S) "'"
+                     " data-drift-warn-min='" STR(WEB_CLOCK_DRIFT_WARN_MIN) "'");
     send_page_end(req);
     conn_status_free(&conn);
     return ESP_OK;
@@ -1252,11 +1256,28 @@ static esp_err_t status_get_handler(httpd_req_t *req)
     }
     cJSON_AddStringToObject(root, "current_time", time_str);
 
+    // Ages are taken in uint32 ms, the width the decoder stamps them in, so
+    // they stay right when the millisecond count wraps
+    uint32_t now_ms = (uint32_t)current_tick_ms;
+
+    // The Touchscreen's clock as last broadcast (CMD 0xFD, sent as each
+    // minute starts), and how long ago, so a client can bring it up to date
+    if (state->controller_time_valid) {
+        cJSON *clock = cJSON_CreateObject();
+        cJSON_AddNumberToObject(clock, "hours",       state->controller_hours);
+        cJSON_AddNumberToObject(clock, "minutes",     state->controller_minutes);
+        cJSON_AddNumberToObject(clock, "day_of_week", state->controller_day_of_week);
+        cJSON_AddNumberToObject(clock, "age_ms",      now_ms - state->controller_time_ms);
+        cJSON_AddItemToObject(root, "controller_clock", clock);
+    }
+
     char age_str[32];
     if (state->last_update_ms == 0) {
         snprintf(age_str, sizeof(age_str), "Never");
+        cJSON_AddNullToObject(root, "last_update_age_s");
     } else {
-        uint32_t elapsed_sec = (uint32_t)((current_tick_ms - state->last_update_ms) / 1000);
+        uint32_t elapsed_sec = (now_ms - state->last_update_ms) / 1000;
+        cJSON_AddNumberToObject(root, "last_update_age_s", elapsed_sec);
         if (elapsed_sec < 60) {
             snprintf(age_str, sizeof(age_str), "%lus ago", (unsigned long)elapsed_sec);
         } else if (elapsed_sec < 3600) {

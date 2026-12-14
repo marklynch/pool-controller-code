@@ -82,6 +82,8 @@
 #define WIFI_SCAN_MAX_RESULTS          20      // Maximum number of scan results to return
 #define WIFI_SCAN_POLL_MS              1000    // Web UI interval between /scan polls while a scan runs
 #define WEB_DASHBOARD_REFRESH_MS       15000   // Web UI dashboard re-fetches /status this often while the tab is visible
+#define WEB_DASHBOARD_STALE_S          60      // Dashboard flags the bus data as stale once nothing has been decoded for this long (the Touchscreen's clock alone arrives every minute)
+#define WEB_CLOCK_DRIFT_WARN_MIN       5       // Dashboard warns when the Touchscreen's clock is this many minutes or more away from network time
 #define WIFI_SCAN_MAX_AGE_MS           30000   // A scan started longer ago than this is stale (or stuck) and is redone
 #define WIFI_RSSI_WEAK_DBM             -75     // Web UI flags WiFi RSSI below this as weak (dashboard, WiFi and Device pages, Debug log download): dropouts become likely
 

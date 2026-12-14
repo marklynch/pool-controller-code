@@ -1759,6 +1759,7 @@ static bool handle_controller_time(
         ctx->pool_state->controller_minutes = minutes;
         ctx->pool_state->controller_hours = hours;
         ctx->pool_state->controller_day_of_week = day_of_week;
+        ctx->pool_state->controller_time_ms = now_ms();
         ctx->pool_state->controller_time_valid = true;
         state_unlock(ctx, true);
     }

@@ -9,9 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 - Added a **Heater 1 Action** sensor in Home Assistant for a Connect Inbuilt heater, showing **Heating** while the controller is powering the heater and **Idle** while it isn't, such as at the setpoint (CMD `0x12` bit 0 from the Connect 8/10). The Heater 1 switch carries the same value as an `action` attribute, so a tile card on the switch can show it with `state_content`. The dashboard shows Heating or Idle next to a heater that is On
+- Added a Touchscreen clock chip to the dashboard, showing the time the Touchscreen keeps (CMD `0xFD`). It turns amber with the difference, e.g. "1 h slow", when that clock is 5 minutes or more away from the bridge's network time in the browser's time zone, such as after a missed daylight-saving change. `/status` now carries the clock as `controller_clock`
+- The dashboard marks a timer **Running** while the Touchscreen's clock is inside its window; a window past midnight counts from the day it starts on. Which outputs a timer drives is still unknown, so this says only that the timer is in its window
 ### Changed
+- The dashboard shows a channel or valve in Auto as **Auto · Running** or **Auto · Idle**, from whether it is active now, instead of just Auto
+- The dashboard's "Bus updated" note turns amber once nothing has been decoded from the bus for 60 seconds. `/status` now also carries that age as a number, `last_update_age_s`
 ### Fixed
 - Fixed the Heater 1 switch turning off in Home Assistant whenever a Connect Inbuilt heater reached its setpoint, and back on when it started heating again. The switch now follows the heater's on/off setting (register `0xE6`). Each configured heater's on/off setting (`0xE6`, `0xE9`) is now read at startup when no Internet Gateway is present, since how often the Touchscreen sends it unprompted varies by install (as rarely as every 8 minutes or so), and a two-heater install's register cycle leaves out Heater 1's; the Connect 8/10's heater bit, which it followed before, says whether the heater is powered and now drives the Heater 1 Action sensor. PROTOCOL.md now describes that bit, and the CMD `0x26` heater bit, accordingly
+- Fixed the "Bus updated … ago" age on the dashboard and in `/status` going wrong after about 49.7 days of uptime
 ### Removed
 ### Deprecated
 ### Security
