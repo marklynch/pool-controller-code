@@ -273,6 +273,21 @@ I (12:59:17.589) MSG_DECODER: [Touch Screen -> Broadcast] Valve zone 3 label (0x
 02 00 50 FF FF 80 00 38 0F 17 D2 02 00 D4 03
 
 # ----------------------------------------------------------------------------
+# 0x28 Valve Control Command: set a valve to a state directly. The Gateway
+# frames are the examples in PROTOCOL.md command 0x28; the 0xAC1D frame is
+# the one our firmware sends for an MQTT valve command, seen as its bus echo.
+
+I (00:00:00.100) MSG_DECODER: RX MSG: 02 00 F0 FF FF 80 00 28 0E A6 00 02 02 03
+I (00:00:00.100) MSG_DECODER: [Internet Gateway -> Broadcast] Valve control command - Valve 1 (Valve 1) -> On
+02 00 F0 FF FF 80 00 28 0E A6 00 02 02 03
+I (00:00:00.200) MSG_DECODER: RX MSG: 02 00 F0 FF FF 80 00 28 0E A6 01 00 01 03
+I (00:00:00.200) MSG_DECODER: [Internet Gateway -> Broadcast] Valve control command - Valve 2 -> Off
+02 00 F0 FF FF 80 00 28 0E A6 01 00 01 03
+I (00:00:00.300) MSG_DECODER: RX MSG: 02 AC 1D FF FF 80 00 28 0E 7F 00 01 01 03
+I (00:00:00.300) MSG_DECODER: [Pool Controller ESP32 -> Broadcast] Valve control command - Valve 1 (Valve 1) -> Auto
+02 AC 1D FF FF 80 00 28 0E 7F 00 01 01 03
+
+# ----------------------------------------------------------------------------
 # SYNTHETIC - not captured. Valve zones beyond the two CMD 0x27 slots have
 # never been seen; these frames check that one would be flagged as
 # undocumented rather than passing silently: Valve 3 configured, a Valve 3

@@ -2270,6 +2270,48 @@ static bool handle_channel_toggle_cmd(
 }
 
 /**
+ * Handler: Pump toggle request (CMD 0x11) — source-agnostic.
+ * Unicast by the RolaChem (0x0090) to the Touchscreen when its Manual On /
+ * Off / Auto pump setting is changed on its own screen; the Touchscreen
+ * steps the Filter channel one state, as for a CMD 0x10 toggle. 1-byte
+ * payload, 0x01 in every capture (its meaning is unknown). Log-only — the
+ * Touchscreen's CMD 0x0B Channel Status is what updates state.
+ */
+static bool handle_pump_toggle_request(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    if (payload_len < 1) return false;
+
+    ESP_LOGI(TAG, "%s Pump toggle request - payload 0x%02X", addr_info, payload[0]);
+
+    if (payload[0] != 0x01 || payload_len != 1) {
+        record_undocumented(data, len);
+    }
+
+    return true;
+}
+
+/**
+ * Copy the label of the valve at 0-based `valve_idx` into `out`, or leave
+ * `out` empty when the valve isn't configured or its index is out of range.
+ */
+static void lookup_valve_name(message_decoder_context_t *ctx, uint8_t valve_idx,
+                              char *out, size_t out_size)
+{
+    out[0] = '\0';
+    if (state_lock(ctx, "valve name lookup")) {
+        if (valve_idx < MAX_VALVE_SLOTS && ctx->pool_state->valves[valve_idx].configured) {
+            strncpy(out, ctx->pool_state->valves[valve_idx].name, out_size - 1);
+            out[out_size - 1] = '\0';
+        }
+        state_unlock(ctx, false);
+    }
+}
+
+/**
  * Handler: Valve button (CMD 0x29) — source-agnostic.
  * Broadcast by the Connect 8/10 controller (0x0062) when a Valve button is
  * pressed on the controller itself; 1-byte 0-based valve index. Log-only —
@@ -2287,14 +2329,8 @@ static bool handle_valve_button(
     uint8_t valve_idx = payload[0];
     uint8_t valve_num = valve_idx + 1;  // Convert to 1-based
 
-    // Look up valve label from pool state
-    char valve_name[32] = {0};
-    if (state_lock(ctx, "valve name lookup")) {
-        if (valve_idx < MAX_VALVE_SLOTS && ctx->pool_state->valves[valve_idx].configured) {
-            strncpy(valve_name, ctx->pool_state->valves[valve_idx].name, sizeof(valve_name) - 1);
-        }
-        state_unlock(ctx, false);
-    }
+    char valve_name[32];
+    lookup_valve_name(ctx, valve_idx, valve_name, sizeof(valve_name));
 
     if (valve_name[0] != '\0') {
         ESP_LOGI(TAG, "%s Valve button - Valve %d (%s)", addr_info, valve_num, valve_name);
@@ -2304,6 +2340,46 @@ static bool handle_valve_button(
 
     // Only Valve 1 and Valve 2 (the two 0x27 slots) have been seen.
     if (valve_idx >= MAX_VALVE_SLOTS) {
+        record_undocumented(data, len);
+    }
+
+    return true;
+}
+
+/**
+ * Handler: Valve control command (CMD 0x28) — source-agnostic.
+ * Broadcast by the Internet Gateway (0x00F0), and by this firmware (0xAC1D)
+ * for MQTT valve commands, to set a valve to a state directly. 2-byte
+ * payload: {0-based valve index, target state (0x00 Off, 0x01 Auto,
+ * 0x02 On)}. Log-only — the Touchscreen answers with a Valve State broadcast
+ * (CMD 0x27), which is what updates state.
+ */
+static bool handle_valve_control_cmd(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    if (payload_len < 2) return false;
+
+    uint8_t valve_idx = payload[0];
+    uint8_t valve_num = valve_idx + 1;  // Convert to 1-based
+    uint8_t state = payload[1];
+
+    char valve_name[32];
+    lookup_valve_name(ctx, valve_idx, valve_name, sizeof(valve_name));
+
+    if (valve_name[0] != '\0') {
+        ESP_LOGI(TAG, "%s Valve control command - Valve %d (%s) -> %s",
+                 addr_info, valve_num, valve_name, channel_state_name(state));
+    } else {
+        ESP_LOGI(TAG, "%s Valve control command - Valve %d -> %s",
+                 addr_info, valve_num, channel_state_name(state));
+    }
+
+    // Valves only use Off/Auto/On, and only Valve 1 and Valve 2 (the two
+    // 0x27 slots) have been seen.
+    if (valve_idx >= MAX_VALVE_SLOTS || state > CHANNEL_STATE_ON || payload_len != 2) {
         record_undocumented(data, len);
     }
 
@@ -4854,7 +4930,7 @@ static const cmd_entry_t CMD_TABLE[256] = {
     [0x0D] = {"Active Channels Bitmask",         handle_channels},
     [0x0F] = {"Set Channel State",               handle_set_channel_state},
     [0x10] = {"Channel Toggle Cmd",              handle_channel_toggle_cmd},
-    [0x11] = {"Pump Toggle Request",             NULL},
+    [0x11] = {"Pump Toggle Request",             handle_pump_toggle_request},
     [0x12] = {"Device Status",                   handle_device_status},
     [0x13] = {"Chlorinator Change Notice",       handle_chlorinator_change_notice},
     [0x14] = {"Mode",                            handle_mode},
@@ -4872,7 +4948,7 @@ static const cmd_entry_t CMD_TABLE[256] = {
     [0x25] = {"Valve Sync",                      handle_valve_sync},
     [0x26] = {"Configuration",                   handle_config},
     [0x27] = {"Valve State",                     handle_valve_state},
-    [0x28] = {"Valve Control Cmd",               NULL},
+    [0x28] = {"Valve Control Cmd",               handle_valve_control_cmd},
     [0x29] = {"Valve Button",                    handle_valve_button},
     [0x2A] = {"Favourite Cmd",                   handle_favourite_control_cmd},
     [0x2B] = {"Controller Heartbeat",            handle_controller_heartbeat},
