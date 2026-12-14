@@ -397,6 +397,7 @@ typedef struct {
     uint8_t controller_minutes;
     uint8_t controller_hours;
     uint8_t controller_day_of_week; // 0=Monday, 6=Sunday
+    uint32_t controller_time_ms;    // When the last CMD 0xFD arrived (ms since boot)
     bool controller_time_valid;
 
     // Controller service mode (CMD 0x12 status bitfield, bit 1)
