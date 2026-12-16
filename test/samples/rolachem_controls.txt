@@ -1920,3 +1920,61 @@ I (02:41:39.644) MSG_DECODER: RX MSG: 02 00 62 00 50 80 00 2B 0E 6D 02 00 02 03
 I (02:41:39.646) MSG_DECODER: [Connect 8/10 -> Touch Screen] Controller heartbeat (CMD 0x2B): 0x02 0x00
 I (02:41:44.724) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 38 0F 17 E6 00 00 E6 03 
 I (02:41:44.726) MSG_DECODER: [Touch Screen -> Broadcast] Heater 1 state - Off (0x00)
+
+# ======================================================================
+# RolaChem power-on (capture 2026-12-14, same install). The RolaChem was
+# powered off after its 07:58:51 status cycle and back on: it sends the same
+# burst as for a saved setting - 0x13, 0x12, 0x0A (firmware 2.1), 0x1D pH,
+# 0x1D ORP - and the Touchscreen answers with 0x14 and 0x0B. The Filter was
+# off throughout, so no 0x1F readings follow. Its first regular status cycle
+# comes 3.8 s after the burst.
+# ======================================================================
+
+I (07:59:29.390) MSG_DECODER: RX MSG: 02 00 90 FF FF 00 00 13 0B AE 03 
+I (07:59:29.390) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator change notice
+I (07:59:29.560) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 12 0D 2F 00 00 03 
+I (07:59:29.560) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator status - 0x00
+I (07:59:29.740) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 0A 0E 28 02 01 03 03 
+I (07:59:29.740) MSG_DECODER: [RolaChem -> Broadcast] Firmware version - 2.1
+I (07:59:29.940) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1D 0F 3C 01 4A 00 4B 03 
+I (07:59:29.940) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator pH setpoint - 7.4
+I (07:59:30.130) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1D 0F 3C 02 9E 02 A2 03 
+I (07:59:30.130) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator ORP setpoint - 670 mV
+I (07:59:30.250) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 14 0D F1 01 01 03 
+I (07:59:30.251) MSG_DECODER: [Touch Screen -> Broadcast] Mode - Pool
+I (07:59:30.400) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 0B 25 00 08 01 00 00 02 00 00 FE 00 00 FE 00 00 0B 00 00 09 00 00 FD 00 00 00 00 00 18 03 
+I (07:59:30.402) MSG_DECODER: [Touch Screen -> Broadcast] Channel status (8 channels):
+I (07:59:30.410) MSG_DECODER:   Ch1: Filter (1) = Off (Inactive)
+I (07:59:30.416) MSG_DECODER:   Ch2: Cleaning (2) = Off (Inactive)
+I (07:59:30.422) MSG_DECODER:   Ch3: Light Zone (254) = Off (Inactive)
+I (07:59:30.428) MSG_DECODER:   Ch4: Light Zone (254) = Off (Inactive)
+I (07:59:30.434) MSG_DECODER:   Ch5: Jets (11) = Off (Inactive)
+I (07:59:30.440) MSG_DECODER:   Ch6: Blower (9) = Off (Inactive)
+I (07:59:30.445) MSG_DECODER:   Ch7: Heater (253) = Off (Inactive)
+I (07:59:30.453) MSG_DECODER:   Ch8: Unused
+I (07:59:32.190) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 0A 0E E8 02 08 0A 03 
+I (07:59:32.190) MSG_DECODER: [Touch Screen -> Broadcast] Firmware version - 2.8
+I (07:59:32.310) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 12 0E F0 05 00 05 03 
+I (07:59:32.311) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen status - 0x05 (meaning unknown)
+I (07:59:32.430) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 05 0D E2 01 01 03 
+I (07:59:32.430) MSG_DECODER: [Touch Screen -> Broadcast] Touchscreen activation ack (CMD 0x05): 0x01
+I (07:59:32.550) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 00 00 00 03 
+I (07:59:32.550) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 1 - Off
+I (07:59:32.620) MSG_DECODER: RX MSG: 02 00 62 FF FF 80 00 16 0E 06 1D 00 1D 03 
+I (07:59:32.620) MSG_DECODER: [Connect 8/10 -> Broadcast] Current temperature - 29°C (temp2: not connected)
+I (07:59:32.690) MSG_DECODER: RX MSG: 02 00 62 FF FF 80 00 31 0E 21 1D AA C7 03 
+I (07:59:32.690) MSG_DECODER: [Connect 8/10 -> Broadcast] Current temperature (unclamped) - 29°C (temp2: not connected)
+I (07:59:32.760) MSG_DECODER: RX MSG: 02 00 62 FF FF 80 00 12 0F 03 00 00 08 08 03 
+I (07:59:32.761) MSG_DECODER: [Connect 8/10 -> Broadcast] Heater - Off, Service mode - Off, Solar output - Inactive
+I (07:59:32.830) MSG_DECODER: RX MSG: 02 00 62 00 50 80 00 2B 0E 6D 02 00 02 03 
+I (07:59:32.830) MSG_DECODER: [Connect 8/10 -> Touch Screen] Controller heartbeat (CMD 0x2B): 0x02 0x00
+I (07:59:32.950) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 06 0E E4 01 00 01 03 
+I (07:59:32.950) MSG_DECODER: [Touch Screen -> Broadcast] Lighting zone 2 - Off
+I (07:59:33.070) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 14 0D F1 01 01 03 
+I (07:59:33.070) MSG_DECODER: [Touch Screen -> Broadcast] Mode - Pool
+I (07:59:33.240) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 12 0D 2F 00 00 03 
+I (07:59:33.240) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator status - 0x00
+I (07:59:33.430) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1D 0F 3C 01 4A 00 4B 03 
+I (07:59:33.430) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator pH setpoint - 7.4
+I (07:59:33.620) MSG_DECODER: RX MSG: 02 00 90 FF FF 80 00 1D 0F 3C 02 9E 02 A2 03 
+I (07:59:33.620) MSG_DECODER: [RolaChem -> Broadcast] Chlorinator ORP setpoint - 670 mV

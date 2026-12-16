@@ -236,7 +236,7 @@ Click any CMD in the first column to jump to the full section in [Commands](#com
 | [`0x10`](#0x10--channel-toggle-command-)                      | Channel Toggle Command              | `0x00F0`, `0x0062`, `0xAC1D` → Broadcast                               | Same 1-byte channel-index payload from either source; dispatched on CMD byte alone         | Yes (unified handler)   |
 | [`0x11`](#0x11--pump-toggle-request-️)                         | Pump Toggle Request                 | `0x0090` RolaChem → `0x0050`                                           | Unicast, 1-byte payload `0x01`; sent from the RolaChem's own screen, and the Touchscreen steps the Filter channel one state as for a [0x10](#0x10--channel-toggle-command-) | Yes (log-only)          |
 | [`0x12`](#0x12--device-status-️)                               | Device Status                       | `0x0050`, `0x0062`, `0x0070`–`0x0072`, `0x0074`, `0x0081`, `0x0084`, `0x0090`, `0x00F0` → Broadcast | Payload layout differs per source; dispatched on CMD byte, routed by source address         | Yes (per-source)        |
-| [`0x13`](#0x13--chlorinator-change-notice-️)                   | Chlorinator Change Notice           | `0x0081`, `0x0084`, `0x0090` → Broadcast                               | Frame with no data (LEN `0x0B`, FRAME_TYPE `00 00`); from the VX 11S v3 it is sent on boot; from the RolaChem it heads an off-cycle status burst when a setup change is saved at its screen, and the Touchscreen answers with `0x14` and `0x0B` | Yes (log only)         |
+| [`0x13`](#0x13--chlorinator-change-notice-️)                   | Chlorinator Change Notice           | `0x0081`, `0x0084`, `0x0090` → Broadcast                               | Frame with no data (LEN `0x0B`, FRAME_TYPE `00 00`); from the VX 11S v3 it is sent on boot; from the RolaChem it heads an off-cycle status burst at power-on and when a setup change is saved at its screen, and the Touchscreen answers with `0x14` and `0x0B` | Yes (log only)         |
 | [`0x14`](#0x14--mode-spapool-)                                 | Mode (Spa/Pool)                     | `0x0050` → Broadcast                                                   |                                                                                             | Yes                     |
 | [`0x15`](#0x15--mode-toggle-command-spapool-)                  | Mode Toggle Command (Spa/Pool)      | `0x0050`, `0x0062`, `0x0074`, `0x0090`, `0xAC1D` → Broadcast           | Toggles the mode, in two forms by LEN: `0x0B` (frame with no data, FRAME_TYPE `00 00`) from the Connect 10 Pool/Spa button, the ICI Gas Heater, the RolaChem's screen and our firmware; `0x0D` carries one byte, which the Touchscreen ignores, and is only seen injected; dispatched on CMD byte alone | Yes (both forms)        |
 | [`0x16`](#0x16--water-temperature-reading-)                    | Water Temperature Reading           | `0x0062` (LEN `0x0E`), `0x0070`/`0x0071`/`0x0072`/`0x0074` (LEN `0x0D`) → Broadcast | Payload length differs by source: LEN `0x0E` = `{temp1, temp2}`, LEN `0x0D` = `{temp1}`; dispatched on CMD byte alone | Yes (unified handler)   |
@@ -399,7 +399,7 @@ A broadcast frame with data and LENGTH `0x0E`: 14 bytes in total, carrying a 2-b
 - Decoded by the source-agnostic `handle_firmware_version` handler (matches on `data[7] == 0x0A` regardless of source); the version is stored on the source's entry in the seen-devices list, for every source.
 - This firmware broadcasts its own from `0xAC1D`: once about 5 s after startup, then every 60 s. The pair is the major and minor of the release (`v1.19.0` → 1.19; an untagged build sends 0.0). The Touchscreen lists the bridge as `Other Device (2753,13)`.
 - The same `{major, minor}` pair is also redundantly embedded in the Internet Gateway variant of [0x12 — Device Status](#0x12--device-status-️); firmware-version state population is performed once here.
-- **Repeated about once a minute, not only at startup.** Each device that sends it repeats it periodically. On the install with the Viron Chlorinator, all six sources sent it, at intervals of about 28 s (Connect 10) to 60 s. On the install with the RolaChem, the Touchscreen and Internet Gateway send it about every 60 s, but the Connect 10 (`0x0062`) and RolaChem (`0x0090`) sent none in a 6.6-hour capture. Rebooting the Touchscreen did not prompt them to send one either. The RolaChem sends its own (2.1) only in the burst headed by its [0x13 Chlorinator Change Notice](#0x13--chlorinator-change-notice-️), when a setup change is saved at its screen. A device can therefore be present on the bus with its firmware version never announced.
+- **Repeated about once a minute, not only at startup.** Each device that sends it repeats it periodically. On the install with the Viron Chlorinator, all six sources sent it, at intervals of about 28 s (Connect 10) to 60 s. On the install with the RolaChem, the Touchscreen and Internet Gateway send it about every 60 s, but the Connect 10 (`0x0062`) and RolaChem (`0x0090`) sent none in a 6.6-hour capture. Rebooting the Touchscreen did not prompt them to send one either. The RolaChem sends its own (2.1) only in the burst headed by its [0x13 Chlorinator Change Notice](#0x13--chlorinator-change-notice-️), at power-on and when a setup change is saved at its screen. A device can therefore be present on the bus with its firmware version never announced.
 
 ---
 
@@ -993,7 +993,7 @@ Carries redundant firmware-version information already announced by [0x0A](#0x0a
 
 A [frame with no data](#frame-types) broadcast by a chlorinator. 
 
-From the RolaChem (`0x0090`) it heads an off-cycle burst sent when a setup change is saved at the RolaChem's own screen, and the Touchscreen answers that burst.
+From the RolaChem (`0x0090`) it heads an off-cycle burst sent at power-on and when a setup change is saved at the RolaChem's own screen, and the Touchscreen answers that burst.
 
 Also seen from the VX 11S v3 (`0x0081`) and Viron (`0x0084`), next to their [0x12](#0x12--device-status-️) status. The VX 11S v3 sends 0x13 as it boots: it was sent ~8 s after the Filter channel turned on. Decoded by `handle_chlorinator_change_notice()` in `message_decoder.c`, log-only; a frame that carries a payload is left unhandled.
 
@@ -1023,10 +1023,10 @@ Also seen from the VX 11S v3 (`0x0081`) and Viron (`0x0084`), next to their [0x1
 
 **Notes:**
 
-- One is sent per save, whatever changed. Seen after enabling the alarm, after changing the rinse-after timer, and after one save that changed pool volume, spa volume and G4 together, which sent a single `0x13`.
+- One is sent at power-on, and one per save whatever changed: saves were seen after enabling the alarm, after changing the rinse-after timer, and after one save that changed pool volume, spa volume and G4 together, which sent a single `0x13`.
 - Only one save has changed the [0x12](#0x12--device-status-️) status byte (`0x01` → `0x00`, in `test/samples/rolachem_controls.txt`). Which setting that was is unknown; the saves above left it unchanged.
 - About 120 ms after the burst's last frame the Touchscreen broadcasts [0x14 Mode](#0x14--mode-spapool-) and [0x0B Channel Status](#0x0b--channel-status-), with no `0x0D` between them.
-- This burst is the only place the RolaChem's `0x0A` has been seen. Its regular ~60 s cycle is `0x12` → `0x1D` ×2 → `0x1F` ×2, without `0x13` or `0x0A`.
+- This burst is the only place the RolaChem's `0x0A` has been seen. Its regular ~60 s cycle is `0x12` → `0x1D` ×2, followed by `0x1F` ×2 while the Filter is running (see [0x1F](#0x1f--chlorinator-reading-)), without `0x13` or `0x0A`.
 - A setpoint change made at the screen does not raise a `0x13`: the new `0x1D` is sent on its own (see [0x1D](#0x1d--chlorinator-setpoint-️)).
 
 ---
@@ -1600,6 +1600,7 @@ Current pH or ORP reading from the RolaChem chlorinator's sensors (`0x0090`). Th
 **Notes:**
 
 - **Not sent from entering setup until the pre-purge that follows has finished.** On the RolaChem the readings stopped when its setup menu was entered, and came back only once its screen had moved on from pre-purge to measuring pH and ORP, about 19 minutes later in one capture. They stayed stopped with the Filter running. Status and setpoints carried on throughout. A missing reading can therefore mean the RolaChem is in setup or purging, not only that it has gone quiet.
+- **The RolaChem sends none while the Filter is off**, as it measures only with flow. With the Filter inactive for hours across several captures, no reading was sent, while status and setpoints carried on every ~60 s. After the Filter stops, readings can carry on for a while (the longest seen was 159 s, to the end of that capture), or stop by the next cycle; they then stay stopped until the Filter runs again.
 - **Also sent as soon as a measurement finishes**, as a pH/ORP pair on its own between status cycles, besides the pair in each ~60 s status group.
 
 ---
