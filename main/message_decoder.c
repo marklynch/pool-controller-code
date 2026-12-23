@@ -4182,12 +4182,16 @@ static bool handle_channel_status(
                 // decoded. Without that check, a plain single-speed pump — which never
                 // reports anything — would have speed/power marked valid the first time
                 // the Filter channel went inactive, publishing HA pump entities that
-                // can only ever read 0.
+                // can only ever read 0. The power is zeroed only if the pump reports
+                // it (pump_reports_power), for the same reason.
                 if (ch_type == CHANNEL_TYPE_FILTER && !active && ctx->pool_state->pump_telemetry_seen) {
-                    if (ctx->pool_state->pump_speed != 0 || !ctx->pool_state->pump_speed_valid ||
-                        ctx->pool_state->pump_power_watts != 0 || !ctx->pool_state->pump_power_watts_valid) {
+                    if (ctx->pool_state->pump_speed != 0 || !ctx->pool_state->pump_speed_valid) {
                         ctx->pool_state->pump_speed = 0;
                         ctx->pool_state->pump_speed_valid = true;
+                        publish_pump = true;
+                    }
+                    if (ctx->pool_state->pump_reports_power &&
+                        (ctx->pool_state->pump_power_watts != 0 || !ctx->pool_state->pump_power_watts_valid)) {
                         ctx->pool_state->pump_power_watts = 0;
                         ctx->pool_state->pump_power_watts_valid = true;
                         publish_pump = true;
@@ -4267,11 +4271,11 @@ static bool handle_pump_speed(
     bool first_pump_telemetry = !ctx->pool_state->pump_telemetry_seen;
     ctx->pool_state->pump_telemetry_seen = true;
     ctx->pool_state->pump_reading_ms = now_ms();
-
-    if (has_power) {
-        ctx->pool_state->pump_power_watts = power_watts;
-        ctx->pool_state->pump_power_watts_valid = true;
-    }
+    bool save_reports_power = first_pump_telemetry ||
+                              ctx->pool_state->pump_reports_power != has_power;
+    ctx->pool_state->pump_reports_power = has_power;
+    ctx->pool_state->pump_power_watts = power_watts;
+    ctx->pool_state->pump_power_watts_valid = has_power;
 
     state_unlock(ctx, true);
 
@@ -4282,6 +4286,11 @@ static bool handle_pump_speed(
     // lock, because it writes flash.
     if (first_pump_telemetry) {
         pump_telemetry_save_seen();
+    }
+    // Likewise only written when the answer is new: a pump sends one form of
+    // the broadcast, so this changes only if the pump is replaced or updated.
+    if (save_reports_power) {
+        pump_telemetry_save_reports_power(has_power);
     }
 
     if (ctx->enable_mqtt) {

@@ -196,6 +196,8 @@ void app_main(void)
     channel_power_init();
     filter_pump_type_init();
     s_pool_state.pump_telemetry_seen = pump_telemetry_load_seen();
+    s_pool_state.pump_reports_power =
+        pump_telemetry_load_reports_power(s_pool_state.pump_telemetry_seen);
 
     // Initialize hardware
     unknown_buffer_init();
