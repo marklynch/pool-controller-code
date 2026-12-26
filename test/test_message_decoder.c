@@ -15,6 +15,7 @@
 #include "../main/pool_state.h"
 #include "../main/filter_pump_type.h"
 #include "nvs.h"
+#include "../main/pump_telemetry.h"
 #include "../main/unknown_buffer.h"
 
 // From unknown_buffer_stub.c — counts frames flagged as undocumented
@@ -2157,6 +2158,87 @@ void test_pump_readings_expire(void)
     TEST_ASSERT(test_pool_state.pump_speed == 1150, "A new reading should replace the zero");
 }
 
+// Filter channel in Auto but inactive, as the only channel
+static bool decode_filter_off(void)
+{
+    uint8_t payload[25] = {0x01, 0x01, 0x01, 0x00};
+    return decode_test_frame(0x50, 0x0B, payload, sizeof(payload));
+}
+
+// Stand in for a reboot: only what is stored in NVS survives
+static void reboot_pump_state(void)
+{
+    init_test_context();
+    test_pool_state.pump_telemetry_seen = pump_telemetry_load_seen();
+    test_pool_state.pump_reports_power =
+        pump_telemetry_load_reports_power(test_pool_state.pump_telemetry_seen);
+}
+
+/**
+ * Test: turning the Filter channel off zeroes the speed of a pump that sends the
+ * speed-only CMD 0x3B, without inventing a power reading, also after a reboot.
+ */
+void test_filter_off_speed_only_pump_has_no_power(void)
+{
+    nvs_stub_reset();
+    init_test_context();
+
+    uint8_t speed_only[] = {0x04, 0x65};
+    TEST_ASSERT(decode_test_frame(0xA0, 0x3B, speed_only, sizeof(speed_only)), "Speed-only reading decoded");
+    TEST_ASSERT(decode_filter_off(), "Filter off decoded");
+    TEST_ASSERT(test_pool_state.pump_speed_valid && test_pool_state.pump_speed == 0, "Speed should be zeroed");
+    TEST_ASSERT(!test_pool_state.pump_power_watts_valid, "Power should stay unknown");
+
+    reboot_pump_state();
+    decode_filter_off();
+    TEST_ASSERT(test_pool_state.pump_speed_valid && test_pool_state.pump_speed == 0,
+                "Speed should be zeroed after a reboot");
+    TEST_ASSERT(!test_pool_state.pump_power_watts_valid, "Power should stay unknown after a reboot");
+}
+
+/**
+ * Test: the same with a pump that reports its power: both read 0
+ */
+void test_filter_off_zeroes_reported_power(void)
+{
+    nvs_stub_reset();
+    init_test_context();
+
+    uint8_t speed_and_power[] = {0x04, 0x7E, 0x00, 0xD9};
+    decode_test_frame(0xA0, 0x3B, speed_and_power, sizeof(speed_and_power));
+    TEST_ASSERT(test_pool_state.pump_power_watts == 217, "Power should be 217 W");
+    decode_filter_off();
+    TEST_ASSERT(test_pool_state.pump_speed_valid && test_pool_state.pump_speed == 0, "Speed should be zeroed");
+    TEST_ASSERT(test_pool_state.pump_power_watts_valid && test_pool_state.pump_power_watts == 0,
+                "Power should be zeroed");
+
+    reboot_pump_state();
+    decode_filter_off();
+    TEST_ASSERT(test_pool_state.pump_power_watts_valid && test_pool_state.pump_power_watts == 0,
+                "Power should be zeroed after a reboot");
+}
+
+/**
+ * Test: an install upgraded from firmware that stored only "seen" is taken to
+ * report power until a speed-only reading says otherwise
+ */
+void test_speed_only_reading_corrects_upgraded_install(void)
+{
+    nvs_stub_reset();
+    pump_telemetry_save_seen();
+    reboot_pump_state();
+    decode_filter_off();
+    TEST_ASSERT(test_pool_state.pump_power_watts_valid, "Power assumed reported after the upgrade");
+
+    uint8_t speed_only[] = {0x04, 0x65};
+    decode_test_frame(0xA0, 0x3B, speed_only, sizeof(speed_only));
+    TEST_ASSERT(!test_pool_state.pump_power_watts_valid, "A speed-only reading should clear the power");
+
+    reboot_pump_state();
+    decode_filter_off();
+    TEST_ASSERT(!test_pool_state.pump_power_watts_valid, "The correction should survive a reboot");
+}
+
 /**
  * Test: Pump button activity (CMD 0x1B) — decoded but no state change
  * Real message from log: 02 00 A0 FF FF 80 00 1B 0D 48 01 01 03
@@ -2641,6 +2723,9 @@ int main(void)
     test_decode_pump_speed_1500();
     test_decode_pump_speed_zero();
     test_pump_readings_expire();
+    test_filter_off_speed_only_pump_has_no_power();
+    test_filter_off_zeroes_reported_power();
+    test_speed_only_reading_corrects_upgraded_install();
     test_decode_pump_activity();
 
     // Gas heater status tests (CMD 0x12)

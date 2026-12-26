@@ -367,6 +367,10 @@ typedef struct {
     // Persisted in NVS and restored at boot, so it holds before the first
     // broadcast (~60 s) of a new boot.
     bool pump_telemetry_seen;
+    // Whether the pump's latest CMD 0x3B carried power as well as speed. Gates
+    // zeroing the power when the Filter channel turns off, so a speed-only pump
+    // never gets a power reading. Persisted and restored like the flag above.
+    bool pump_reports_power;
 
     // Chlorinator
     uint16_t ph_setpoint;      // pH * 10 (e.g., 74 = 7.4)
