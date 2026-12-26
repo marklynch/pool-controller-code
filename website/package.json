@@ -6,6 +6,6 @@
     "esp-web-tools": "10.5.2"
   },
   "devDependencies": {
-    "wrangler": "4.173.1"
+    "wrangler": "4.177.0"
   }
 }
