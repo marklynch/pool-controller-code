@@ -448,6 +448,9 @@ bash test/run_tests.sh
 
 Releases are produced by a GitHub Actions workflow (`.github/workflows/build.yml`) that fires on any tag matching `v*`. To cut a release:
 
+1. In a pull request, move the `[Unreleased]` entries in `CHANGELOG.md` under a new `## [1.0.0] - YYYY-MM-DD` heading, leaving `[Unreleased]` with its empty subheadings, and merge it.
+2. Tag the merged commit on `main`. The tag must match the changelog heading, with a `v` in front:
+
 ```bash
 git tag -a v1.0.0 -m "Release v1.0.0"
 git push origin v1.0.0
@@ -455,18 +458,19 @@ git push origin v1.0.0
 
 The workflow will:
 
-1. Build the firmware with `PROJECT_VER` set to the tag name (embedded into the binary and visible via the device's `/status` page).
-2. Create a draft GitHub Release with auto-generated notes.
-3. Attach two assets:
+1. Take the release notes from the tag's section of `CHANGELOG.md` (`.github/scripts/release_notes.py`). If the section is missing or empty the run fails here, before building anything: delete the tag, merge the changelog, and tag again.
+2. Build the firmware with `PROJECT_VER` set to the tag name (embedded into the binary and visible via the device's `/status` page).
+3. Create a draft GitHub Release with the changelog section as its notes, followed by GitHub's generated list of merged pull requests.
+4. Attach two assets:
    - `pool-controller-update-v1.0.0.bin` — app-only binary, used by both the `/update` upload flow and the GitHub auto-update (the device downloads this asset by name).
    - `pool-controller-full-v1.0.0.bin` — merged bootloader + partition table + otadata + app, for first-time flashing via `esptool.py --chip esp32c6 write_flash 0x0 pool-controller-full-v1.0.0.bin`.
-4. Publish the draft.
+5. Publish the draft.
 
 The published release appears at `https://github.com/marklynch/pool-controller-code/releases/tag/v1.0.0`.
 
 To re-test the workflow without cutting a real release, run it manually from the Actions tab (Build & Release → Run workflow). Manual runs build the firmware and upload it as a workflow artifact but do not create a GitHub Release.
 
-Steps 2–4 run in a separate `release` job, which runs only for `v*` tags and downloads the build job's artifact. It is the only job with write access to the repository: builds of PRs and branches get a read-only token.
+Steps 3–5 run in a separate `release` job, which runs only for `v*` tags and downloads the build job's artifacts. It is the only job with write access to the repository: builds of PRs and branches get a read-only token.
 
 ### Workflow security
 
