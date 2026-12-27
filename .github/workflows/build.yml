@@ -38,6 +38,25 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      # Before the build, so a tag whose changelog section is missing fails
+      # straight away. Done here rather than in the release job, so that no
+      # code from the repo runs with write access.
+      - name: Get release notes from the changelog
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          python3 .github/scripts/release_notes.py "$VERSION" > release-notes.md
+          cat release-notes.md
+
+      - name: Upload release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
       # Pin an exact ESP-IDF release: the plain v5.5 image tag is 5.5.0 and
       # never moves. Keep sbom.yml and components.yml on the same version.
       # The full flash image is merged in the same container, with the
@@ -87,6 +106,13 @@ jobs:
           name: pool-controller-${{ needs.build.outputs.version }}
           path: artifacts
 
+      - name: Download the release notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release-notes
+
+      # The changelog section comes first, then GitHub's generated list of
+      # merged pull requests.
       - name: Create draft release
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3  # v3.1.0
         with:
@@ -94,6 +120,7 @@ jobs:
           files: |
             artifacts/pool-controller-update-${{ env.VERSION }}.bin
             artifacts/pool-controller-full-${{ env.VERSION }}.bin
+          body_path: release-notes.md
           generate_release_notes: true
           fail_on_unmatched_files: true
 

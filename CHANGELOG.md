@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 ### Changed
+- GitHub releases now take their notes from the version's section of this changelog, followed by the generated list of pull requests. A tag with no changelog section fails before anything is built
 ### Fixed
 ### Removed
 ### Deprecated
