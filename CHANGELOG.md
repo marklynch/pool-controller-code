@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- The chlorinator status log line (CMD `0x12`) now points out when bit 4 is set, as `Chlorinator status - 0x12 (bit 4 set: low salt? TBC)`. Low salt is a tentative reading, seen on one Viron install and still to be confirmed
 ### Changed
 ### Fixed
 ### Removed

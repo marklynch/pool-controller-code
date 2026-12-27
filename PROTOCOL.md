@@ -922,18 +922,21 @@ Handler: `handle_vx11s_status` — log-only, no state update (meaning unknown); 
 
 #### Chlorinator (`0x0084` Viron / `0x0090` RolaChem) ⚠️
 
-Carries a 1-byte status whose meaning is unknown. Both chlorinator address variants (mutually exclusive; see [Device Addresses](#device-addresses)) emit this with the same structure — the header checksum differs (`0x23` vs `0x2F`) purely because the source byte changes.
+Carries a 1-byte status, mostly unknown; bit 4 may mean low salt (TBC). Both chlorinator address variants (mutually exclusive; see [Device Addresses](#device-addresses)) emit this with the same structure — the header checksum differs (`0x23` vs `0x2F`) purely because the source byte changes.
 
 **Examples:**
 
 ```
 02 00 90 FF FF 80 00 12 0D 2F 01 01 03   RolaChem 0x0090, status = 0x01
 02 00 84 FF FF 80 00 12 0D 23 02 02 03   Viron 0x0084, status = 0x02
+02 00 84 FF FF 80 00 12 0D 23 12 12 03   Viron 0x0084, status = 0x12 (bit 4 set)
 ```
 
 **Data Fields:**
 
-- Byte 10: Status value. Meaning unknown ⚠️
+- Byte 10: Status value ⚠️
+  - Bit 4 (`0x10`): possibly low salt — **TBC**, see below. Only seen from the Viron
+  - Other bits: meaning unknown
 - Byte 11: Data checksum (equals byte 10, the only payload byte)
 
 **Values:**
@@ -942,8 +945,10 @@ Carries a 1-byte status whose meaning is unknown. Both chlorinator address varia
 |--------|----------|------------|
 | `0x00` | RolaChem | From a setup change saved at the RolaChem's screen onwards (see `test/samples/rolachem_controls.txt`) |
 | `0x01` | RolaChem | Every earlier capture. All RolaChem captures so far come from one install |
-| `0x02` | Viron    | Every capture from the Viron install |
-| `0x12` | Viron    | Four frames in one capture: `0x02` with bit 4 also set |
+| `0x02` | Viron    | The usual value, with the cell off or on |
+| `0x12` | Viron    | `0x02` with bit 4 also set. Seen on one install, for minutes at a time while the cell is running |
+
+**Bit 4 (TBC):** the evidence for low salt is the chlorinator's own hour counters on that install ([Appendix A](#appendix-a-register-dispatch-table), `0xE0` and `0xE1`, slot `0x0B`). After both were reset, the cell running time reached 2 h with bit 4 clear throughout while the low salt cell running time stayed at 0; the low salt count reached 1 h only after about an hour of running with bit 4 set. That is a single tick, and it has not been checked against the chlorinator's own low salt warning, so another state that goes with it (such as high cell output) is not ruled out.
 
 On the RolaChem the value moved from `0x01` to `0x00` in the burst headed by a [0x13 Chlorinator Change Notice](#0x13--chlorinator-change-notice-️), when a setup change was saved, and has stayed `0x00` since. It is **not** any of these, as the byte stayed `0x00` while each one changed:
 
@@ -954,7 +959,7 @@ On the RolaChem the value moved from `0x01` to `0x00` in the burst headed by a [
 - whether [0x1F](#0x1f--chlorinator-reading-) readings are being sent
 - acid dosing
 
-`handle_chlor_status` logs the raw value (e.g. `Chlorinator status - 0x00`) and stores it, but the firmware shows it nowhere. A value above `0x02` is recorded on the Unknown Messages page.
+`handle_chlor_status` logs the raw value (e.g. `Chlorinator status - 0x00`), adding `(bit 4 set: low salt? TBC)` when bit 4 is set, and stores it, but the firmware shows it nowhere. A value above `0x02` is recorded on the Unknown Messages page.
 
 ---
 
