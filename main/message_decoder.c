@@ -1691,6 +1691,13 @@ static bool handle_mode_toggle_cmd(
 /**
  * Handler: Configuration (CMD 0x26) — temperature scale, step, heater
  * state and heat/cool mode bits.
+ *
+ * The heater bit is Heater 1's on/off setting, as register 0xE6. The
+ * Touchscreen sends this frame every minute and as soon as the setting
+ * changes, including when a Pool/Spa switch turns the heater off, which it
+ * doesn't announce with 0xE6. Used only for a Connect Inbuilt Heater 1: a
+ * Genus (smart-control) heater reports its own state, and the bit has never
+ * been captured on an install with one.
  */
 static bool handle_config(
     const uint8_t *data, int len,
@@ -1708,10 +1715,19 @@ static bool handle_config(
     ESP_LOGI(TAG, "%s Config - temperature scale=%s, step=%s, heater=%s, mode=%s",
              addr_info, scale_str, step_str, heater_active_str, mode_str);
 
-    // Update state only (no MQTT publishing)
     if (state_lock(ctx, "config")) {
         ctx->pool_state->temp_scale_fahrenheit = (config_byte & 0x10) != 0;
+        bool heater_is_ours = ctx->pool_state->heater1_type_valid &&
+                              ctx->pool_state->heater1_type == HEATER1_TYPE_CONNECT_INBUILT;
+        if (heater_is_ours) {
+            ctx->pool_state->heaters[0].on = (config_byte & 0x08) != 0;
+            ctx->pool_state->heaters[0].valid = true;
+        }
         state_unlock(ctx, true);
+
+        if (heater_is_ours && ctx->enable_mqtt) {
+            mqtt_publish_heater(ctx->pool_state, 0);
+        }
     }
 
     // Flag anomalous config bytes for protocol research (e.g. a service-mode

@@ -802,6 +802,47 @@ void test_heater1_setting_survives_setpoint_reached(void)
  * Test: the Connect 8/10's heater bit is not used before register 0xC8 has
  * been received — nothing is assumed about Heater 1. Service mode still is.
  */
+/**
+ * Test: a switch to Spa that turns Heater 1 off is picked up from CMD 0x26.
+ * From a capture: 0xE6 On, then 02 00 50 ... 26 0E 04 01 06 07 03 within a
+ * second of the mode change, with no 0xE6 for almost 5 minutes.
+ */
+void test_heater1_setting_follows_config(void)
+{
+    init_test_context();
+    set_heater_config(HEATER1_TYPE_CONNECT_INBUILT, false);
+
+    uint8_t state_on[] = {0xE6, 0x00, 0x01};
+    decode_test_frame(0x50, 0x38, state_on, sizeof(state_on));
+
+    uint8_t config_off[] = {0x01, 0x06};
+    decode_test_frame(0x50, 0x26, config_off, sizeof(config_off));
+    TEST_ASSERT(test_pool_state.heaters[0].valid && !test_pool_state.heaters[0].on,
+                "Config heater bit clear should set Heater 1 Off");
+
+    uint8_t config_on[] = {0x09, 0x06};
+    decode_test_frame(0x50, 0x26, config_on, sizeof(config_on));
+    TEST_ASSERT(test_pool_state.heaters[0].on, "Config heater bit set should set Heater 1 On");
+}
+
+/**
+ * Test: the CMD 0x26 heater bit is used only for a Connect Inbuilt Heater 1.
+ */
+void test_config_heater_bit_ignored_unless_connect_inbuilt(void)
+{
+    uint8_t config_off[] = {0x01, 0x06};
+
+    init_test_context();
+    decode_test_frame(0x50, 0x26, config_off, sizeof(config_off));
+    TEST_ASSERT(!test_pool_state.heaters[0].valid, "Heater 1 should stay unset before 0xC8 arrives");
+
+    set_heater_config(HEATER1_TYPE_GENUS, false);
+    uint8_t state_on[] = {0xE6, 0x00, 0x01};
+    decode_test_frame(0x70, 0x38, state_on, sizeof(state_on));
+    decode_test_frame(0x50, 0x26, config_off, sizeof(config_off));
+    TEST_ASSERT(test_pool_state.heaters[0].on, "Config heater bit should not change a Genus heater");
+}
+
 void test_decode_heater_bit_ignored_until_type_known(void)
 {
     init_test_context();
@@ -2677,6 +2718,8 @@ int main(void)
     test_decode_heater_on();
     test_decode_heater_off();
     test_heater1_setting_survives_setpoint_reached();
+    test_heater1_setting_follows_config();
+    test_config_heater_bit_ignored_unless_connect_inbuilt();
     test_decode_heater_bit_ignored_until_type_known();
     test_decode_heater_bit_ignored_for_genus();
 
