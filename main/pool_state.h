@@ -275,6 +275,9 @@ typedef struct {
 #define GATEWAY_IFACE_FLAG_INITIALIZED  0x02
 #define GATEWAY_IFACE_FLAG_LINKED       0x04  // Connected to a network (independent of the IP)
 
+// Chlorinator status byte (CMD 0x12) bits
+#define CHLOR_STATUS_FLAG_LOW_SALT      0x10  // Bit 4: possibly low salt, to be confirmed (see PROTOCOL.md)
+
 typedef struct {
     uint8_t ip[4];          // IPv4 address bytes (0.0.0.0 = no address)
     uint8_t signal_level;   // WiFi signal level (0-100); reads 0 on the wired interface
@@ -383,7 +386,7 @@ typedef struct {
     uint32_t orp_reading_ms;   // When orp_reading arrived (ms since boot)
     bool ph_setpoint_valid;
     bool orp_setpoint_valid;
-    uint8_t chlor_mode;        // CMD 0x12 status byte, meaning unknown (see PROTOCOL.md)
+    uint8_t chlor_mode;        // CMD 0x12 status byte, mostly unknown (see PROTOCOL.md)
     bool chlor_mode_valid;
     uint32_t chlor_stats[CHLOR_STAT_COUNT];   // Chlorinator statistics, indexed by chlor_stat_t
     bool chlor_stats_valid[CHLOR_STAT_COUNT];

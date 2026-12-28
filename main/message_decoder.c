@@ -2802,7 +2802,8 @@ static bool handle_chlor_orp_reading(
  * Handler: Chlorinator status broadcast (CMD 0x12, source 0x0090 RolaChem or
  * 0x0084 Viron)
  *
- * 1-byte payload: status value, meaning unknown — logged raw (see PROTOCOL.md).
+ * 1-byte payload: status value, logged raw. Bit 4 may mean low salt (to be
+ * confirmed); the rest is unknown (see PROTOCOL.md).
  */
 static bool handle_chlor_status(
     const uint8_t *data, int len,
@@ -2813,7 +2814,8 @@ static bool handle_chlor_status(
     if (payload_len < 1) return false;
 
     uint8_t mode = payload[0];
-    ESP_LOGI(TAG, "%s Chlorinator status - 0x%02X", addr_info, mode);
+    ESP_LOGI(TAG, "%s Chlorinator status - 0x%02X%s", addr_info, mode,
+             (mode & CHLOR_STATUS_FLAG_LOW_SALT) ? " (bit 4 set: low salt? TBC)" : "");
 
     // Only 0x00-0x02 are seen routinely; flag anything else.
     if (mode > 0x02) {
