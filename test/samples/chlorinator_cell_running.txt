@@ -1,0 +1,14 @@
+# Viron Chlorinator cell register (0xE8, slot 0x0B): 0 while the cell is off,
+# non-zero while it runs, answered to the Internet Gateway's 0x39 poll.
+#
+# Captured 2026-11-08 and 2026-12-27 on two installs with a Viron Chlorinator.
+# Other traffic has been dropped. Timestamps are from the captures.
+
+I (02:29:58.900) MSG_DECODER: RX MSG: 02 00 F0 FF FF 80 00 39 0E B7 E8 0B F3 03
+I (02:29:58.900) MSG_DECODER: [Internet Gateway -> Broadcast] Register read request - Cell Running 1
+I (02:29:58.980) MSG_DECODER: RX MSG: 02 00 84 FF FF 80 00 38 10 4C E8 0B 00 00 F3 03
+I (02:29:58.980) MSG_DECODER: [Viron Chlorinator -> Broadcast] Chlorinator cell - not running (raw 0)
+I (02:33:46.380) MSG_DECODER: RX MSG: 02 00 84 FF FF 80 00 38 10 4C E8 0B E5 00 D8 03
+I (02:33:46.380) MSG_DECODER: [Viron Chlorinator -> Broadcast] Chlorinator cell - running (raw 229)
+I (22:50:13.756) MSG_DECODER: RX MSG: 02 00 84 FF FF 80 00 38 10 4C E8 0B 8C 01 80 03
+I (22:50:13.756) MSG_DECODER: [Viron Chlorinator -> Broadcast] Chlorinator cell - running (raw 396)

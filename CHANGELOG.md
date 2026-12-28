@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- Added a **Cell Running** binary sensor in Home Assistant for the Viron Chlorinator, also shown on the dashboard and as `cell_running` in `/status`. It is on while register `0xE8`, slot `0x0B` is non-zero. The bridge only listens for this register, so it needs an Internet Gateway polling it, and follows the cell to within about 3 minutes
+- Decoded the Viron Chlorinator's pH and ORP setpoint registers (`0xC3` and `0xC4`, slot `0x0B`), which it sends when a setpoint changes. They carry the same values as CMD `0x1D` and update the same setpoints, instead of being logged as unhandled registers
 ### Changed
 - GitHub releases now take their notes from the version's section of this changelog, followed by the generated list of pull requests. A tag with no changelog section fails before anything is built
 ### Fixed

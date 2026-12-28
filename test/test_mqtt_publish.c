@@ -5,7 +5,7 @@
 #include "../main/mqtt_poolclient.h"
 
 static unsigned count, discoveries;
-static char topics[16][160], payloads[16][128];
+static char topics[24][160], payloads[24][512];
 void mqtt_get_device_id(char *out, size_t size) { snprintf(out, size, "test"); }
 const char *get_device_slug(uint8_t hi, uint8_t lo, char *out, size_t size)
 {
@@ -14,7 +14,7 @@ const char *get_device_slug(uint8_t hi, uint8_t lo, char *out, size_t size)
 }
 esp_err_t mqtt_publish(const char *topic, const char *payload, int qos, bool retain)
 {
-    assert(count < 16 && qos == 0 && retain);
+    assert(count < 24 && qos == 0 && retain);
     snprintf(topics[count], sizeof(topics[count]), "%s", topic);
     snprintf(payloads[count++], sizeof(payloads[0]), "%s", payload);
     return ESP_OK;
@@ -24,6 +24,14 @@ void mqtt_publish_temperature_sensor_discovery_single(uint8_t hi, uint8_t lo,
 { discoveries++; }
 void mqtt_publish_pump_discovery_single(bool with_power) { discoveries++; }
 void mqtt_publish_backwash_discovery_single(void) { discoveries++; }
+void mqtt_publish_ph_discovery_single(void) { discoveries++; }
+void mqtt_publish_orp_discovery_single(void) { discoveries++; }
+void mqtt_publish_ph_setpoint_discovery_single(void) { discoveries++; }
+void mqtt_publish_orp_setpoint_discovery_single(void) { discoveries++; }
+void mqtt_publish_chlor_output_level_discovery_single(void) { discoveries++; }
+void mqtt_publish_chlor_stat_discovery_single(chlor_stat_t stat) { discoveries++; }
+void mqtt_publish_cell_running_discovery_single(void) { discoveries++; }
+const char *mqtt_chlor_stat_key(chlor_stat_t stat) { return "stat"; }
 
 int main(void)
 {
@@ -104,6 +112,20 @@ int main(void)
     assert(count == 15 && discoveries == 5 && strcmp(payloads[14], "OFF") == 0);
     mqtt_publish_temperature_reading(&state, 0, 1);
     assert(count == 16 && discoveries == 6);
-    puts("MQTT publisher: independent sensors, unchanged samples, not-connected nulls, Safety Backwash and forget passed");
+
+    /* Cell running: null and no discovery until known, then discovery once and
+     * a publish only on each change. */
+    state.ph_setpoint_valid = true; state.ph_setpoint = 74;
+    mqtt_publish_chlorinator(&state);
+    assert(count == 17 && discoveries == 7 && strstr(payloads[16], "\"cell_running\":null"));
+    state.chlor_cell_running_valid = true;
+    mqtt_publish_chlorinator(&state);
+    assert(count == 18 && discoveries == 8 && strstr(payloads[17], "\"cell_running\":\"OFF\""));
+    state.chlor_cell_running = true;
+    mqtt_publish_chlorinator(&state);
+    assert(count == 19 && discoveries == 8 && strstr(payloads[18], "\"cell_running\":\"ON\""));
+    mqtt_publish_chlorinator(&state);
+    assert(count == 19);
+    puts("MQTT publisher: independent sensors, unchanged samples, not-connected nulls, Safety Backwash, forget and cell running passed");
     return 0;
 }

@@ -55,6 +55,7 @@ static struct {
     bool orp_setpoint;
     bool chlor_output_level;
     bool chlor_stats[CHLOR_STAT_COUNT];
+    bool chlor_cell_running;
     bool pump;
     bool service_mode;
     bool backwash;
@@ -918,7 +919,9 @@ void mqtt_publish_chlorinator(const pool_state_t *current_state)
         memcmp(s_last_published_state.chlor_stats, current_state->chlor_stats,
                sizeof(current_state->chlor_stats)) == 0 &&
         memcmp(s_last_published_state.chlor_stats_valid, current_state->chlor_stats_valid,
-               sizeof(current_state->chlor_stats_valid)) == 0) {
+               sizeof(current_state->chlor_stats_valid)) == 0 &&
+        s_last_published_state.chlor_cell_running_valid == current_state->chlor_cell_running_valid &&
+        s_last_published_state.chlor_cell_running == current_state->chlor_cell_running) {
         return;  // No change, skip publish
     }
 
@@ -948,6 +951,10 @@ void mqtt_publish_chlorinator(const pool_state_t *current_state)
             mqtt_publish_chlor_stat_discovery_single((chlor_stat_t)i);
             s_discovery_published.chlor_stats[i] = true;
         }
+    }
+    if (current_state->chlor_cell_running_valid && !s_discovery_published.chlor_cell_running) {
+        mqtt_publish_cell_running_discovery_single();
+        s_discovery_published.chlor_cell_running = true;
     }
 
     char topic[MQTT_TOPIC_MAX];
@@ -1003,6 +1010,14 @@ void mqtt_publish_chlorinator(const pool_state_t *current_state)
         }
     }
 
+    // Cell running, as the ON/OFF a Home Assistant binary sensor expects
+    if (current_state->chlor_cell_running_valid) {
+        payload_appendf(payload, sizeof(payload), &len,
+                        ",\"cell_running\":\"%s\"", current_state->chlor_cell_running ? "ON" : "OFF");
+    } else {
+        payload_appendf(payload, sizeof(payload), &len, ",\"cell_running\":null");
+    }
+
     // Salt chlorinator setpoint
     if (current_state->chlor_output_level_valid) {
         payload_appendf(payload, sizeof(payload), &len,
@@ -1033,6 +1048,8 @@ void mqtt_publish_chlorinator(const pool_state_t *current_state)
            sizeof(current_state->chlor_stats));
     memcpy(s_last_published_state.chlor_stats_valid, current_state->chlor_stats_valid,
            sizeof(current_state->chlor_stats_valid));
+    s_last_published_state.chlor_cell_running = current_state->chlor_cell_running;
+    s_last_published_state.chlor_cell_running_valid = current_state->chlor_cell_running_valid;
 
     ESP_LOGI(TAG, "Published chlorinator: pH=%.1f (sp=%.1f), ORP=%d (sp=%d), chlor_output_level=%d",
              current_state->ph_reading / (double)CHLOR_PH_SCALE, current_state->ph_setpoint / (double)CHLOR_PH_SCALE,

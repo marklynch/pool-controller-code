@@ -1362,6 +1362,21 @@ static void publish_service_mode_discovery(void)
     entity_finish(root, "binary_sensor", uid, "service_mode");
 }
 
+static void publish_cell_running_discovery(void)
+{
+    char state_topic[MQTT_TOPIC_MAX];
+    mqtt_topic(state_topic, sizeof(state_topic), "chlorinator/state");
+
+    char uid[64];
+    entity_uid(uid, sizeof(uid), "cell_running");
+
+    cJSON *root = entity_begin("Cell Running");
+    cJSON_AddStringToObject(root, "state_topic", state_topic);
+    cJSON_AddStringToObject(root, "value_template", "{{ value_json.cell_running }}");
+    cJSON_AddStringToObject(root, "device_class", "running");
+    entity_finish(root, "binary_sensor", uid, "cell_running");
+}
+
 static void publish_backwash_discovery(void)
 {
     char state_topic[MQTT_TOPIC_MAX];
@@ -1386,6 +1401,7 @@ void mqtt_publish_ph_setpoint_discovery_single(void)       { publish_ph_setpoint
 void mqtt_publish_orp_setpoint_discovery_single(void)      { publish_orp_setpoint_discovery(); }
 void mqtt_publish_chlor_output_level_discovery_single(void) { publish_chlor_output_level_discovery(); }
 void mqtt_publish_service_mode_discovery_single(void)      { publish_service_mode_discovery(); }
+void mqtt_publish_cell_running_discovery_single(void)      { publish_cell_running_discovery(); }
 void mqtt_publish_backwash_discovery_single(void)          { publish_backwash_discovery(); }
 void mqtt_publish_mode_discovery_single(void)              { publish_mode_discovery(); }
 

@@ -161,6 +161,7 @@
       r += row('pH range measured', rng(c.ph_lowest, c.ph_highest, ''));
     if (c.orp_lowest != null || c.orp_highest != null)
       r += row('ORP range measured', rng(c.orp_lowest, c.orp_highest, ' mV'));
+    if (c.cell_running != null) r += row('Cell', c.cell_running ? 'Running' : 'Not running');
     if (c.cell_running_time != null) r += row('Cell running time', c.cell_running_time + ' h');
     if (c.low_salt_cell_running_time != null)
       r += row('Low salt cell running time', c.low_salt_cell_running_time + ' h');
