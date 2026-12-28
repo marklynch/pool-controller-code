@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 ### Deprecated
 ### Security
+- Changing the MQTT broker or port without entering a password now clears the saved password. It was kept before, so anyone on the network could point the device at their own broker and read the old broker's password from the login. The MQTT page says so under the password field
 
 ## [2.5.0] - 2026-12-26
 ### Added

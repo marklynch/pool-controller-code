@@ -1353,6 +1353,8 @@ static esp_err_t mqtt_config_get_handler(httpd_req_t *req)
     const char *username_val = username_esc ? username_esc : "";
     const char *pw_placeholder = strlen(config.password) > 0
         ? "Leave empty to keep current password" : "Leave empty if not required";
+    const char *pw_hint = strlen(config.password) > 0
+        ? "<p data-hint>Changing the broker or port clears the saved password, so enter it again.</p>" : "";
     static const char html_fields_fmt[] =
         "<div data-field>"
             "<label class='switch-row'><input type='checkbox' id='enabled' role='switch' name='enabled'%s> Enable MQTT</label>"
@@ -1372,15 +1374,16 @@ static esp_err_t mqtt_config_get_handler(httpd_req_t *req)
         "<div data-field>"
             "<label for='password'>Password <small>(optional)</small></label>"
             "<input type='password' id='password' name='password' placeholder='%s'>"
+            "%s"
         "</div>";
     int html_fields_len = snprintf(NULL, 0, html_fields_fmt,
         config.enabled ? " checked" : "",
-        broker_val, display_port, username_val, pw_placeholder);
+        broker_val, display_port, username_val, pw_placeholder, pw_hint);
     char *html_fields = (html_fields_len > 0) ? malloc((size_t)html_fields_len + 1) : NULL;
     if (html_fields) {
         snprintf(html_fields, (size_t)html_fields_len + 1, html_fields_fmt,
             config.enabled ? " checked" : "",
-            broker_val, display_port, username_val, pw_placeholder);
+            broker_val, display_port, username_val, pw_placeholder, pw_hint);
     }
     free(username_esc);
     free(broker_esc);
@@ -1419,6 +1422,7 @@ static esp_err_t mqtt_config_post_handler(httpd_req_t *req)
     if (config.port == 0) {
         config.port = MQTT_DEFAULT_PORT;
     }
+    const mqtt_config_t saved = config;
 
     cJSON *json = cJSON_Parse(content);
     if (json) {
@@ -1440,10 +1444,13 @@ static esp_err_t mqtt_config_post_handler(httpd_req_t *req)
         if (cJSON_IsString(username_item) && username_item->valuestring) {
             strncpy(config.username, username_item->valuestring, sizeof(config.username) - 1);
         }
-        // Only update password if a non-empty value was submitted; otherwise keep existing
+        // An empty password keeps the saved one, but only for the same broker:
+        // sending it to a different one would disclose it.
         if (cJSON_IsString(password_item) && password_item->valuestring &&
             password_item->valuestring[0] != '\0') {
             strncpy(config.password, password_item->valuestring, sizeof(config.password) - 1);
+        } else if (strcmp(config.broker, saved.broker) != 0 || config.port != saved.port) {
+            config.password[0] = '\0';
         }
         cJSON_Delete(json);
     }
