@@ -1,0 +1,22 @@
+# Viron Chlorinator setpoint registers (0xC3 pH x 10, 0xC4 ORP mV, slot 0x0B),
+# sent straight after the CMD 0x1D with the same value when a setpoint changes.
+#
+# Captured 2026-12-27 on an install with a Viron Chlorinator. Other traffic has
+# been dropped. Timestamps are from the captures.
+
+# ORP setpoint raised at the Touchscreen (CMD 0x1E):
+I (22:46:17.306) MSG_DECODER: RX MSG: 02 00 50 FF FF 80 00 1E 0F FD 02 8A 02 8E 03
+I (22:46:17.306) MSG_DECODER: [Touch Screen -> Broadcast] Chlorinator ORP setpoint request - 650 mV
+I (22:46:17.376) MSG_DECODER: RX MSG: 02 00 84 FF FF 80 00 1D 0F 30 02 8A 02 8E 03
+I (22:46:17.376) MSG_DECODER: [Viron Chlorinator -> Broadcast] Chlorinator ORP setpoint - 650 mV
+I (22:46:17.446) MSG_DECODER: RX MSG: 02 00 84 FF FF 80 00 38 10 4C C4 0B 8A 02 5B 03
+I (22:46:17.446) MSG_DECODER: [Viron Chlorinator -> Broadcast] Chlorinator ORP setpoint register - 650 mV
+# Changed with no request on the bus:
+I (22:47:30.826) MSG_DECODER: RX MSG: 02 00 84 FF FF 80 00 1D 0F 30 02 BC 02 C0 03
+I (22:47:30.826) MSG_DECODER: [Viron Chlorinator -> Broadcast] Chlorinator ORP setpoint - 700 mV
+I (22:47:30.886) MSG_DECODER: RX MSG: 02 00 84 FF FF 80 00 38 10 4C C4 0B BC 02 8D 03
+I (22:47:30.886) MSG_DECODER: [Viron Chlorinator -> Broadcast] Chlorinator ORP setpoint register - 700 mV
+I (22:47:32.076) MSG_DECODER: RX MSG: 02 00 84 FF FF 80 00 1D 0F 30 01 4A 00 4B 03
+I (22:47:32.076) MSG_DECODER: [Viron Chlorinator -> Broadcast] Chlorinator pH setpoint - 7.4
+I (22:47:32.146) MSG_DECODER: RX MSG: 02 00 84 FF FF 80 00 38 10 4C C3 0B 4A 00 18 03
+I (22:47:32.146) MSG_DECODER: [Viron Chlorinator -> Broadcast] Chlorinator pH setpoint register - 7.4

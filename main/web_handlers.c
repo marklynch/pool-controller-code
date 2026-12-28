@@ -1139,6 +1139,11 @@ static esp_err_t status_get_handler(httpd_req_t *req)
             cJSON_AddNumberToObject(chlorinator, key, state->chlor_stats[i]);
         }
     }
+    if (state->chlor_cell_running_valid) {
+        cJSON_AddBoolToObject(chlorinator, "cell_running", state->chlor_cell_running);
+    } else {
+        cJSON_AddNullToObject(chlorinator, "cell_running");
+    }
     cJSON_AddItemToObject(root, "chlorinator", chlorinator);
 
     // Internet Gateway

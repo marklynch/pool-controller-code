@@ -1372,6 +1372,50 @@ void test_heater_water_temp_register(void)
 }
 
 /**
+ * Test: the chlorinator setpoint registers (0xC3 pH, 0xC4 ORP, slot 0x0B)
+ * update the same state as CMD 0x1D. Frames are from a real Viron capture.
+ */
+void test_chlor_setpoint_registers(void)
+{
+    init_test_context();
+    uint8_t ph[]  = {0x02, 0x00, 0x84, 0xFF, 0xFF, 0x80, 0x00, 0x38, 0x10, 0x4C, 0xC3, 0x0B, 0x4A, 0x00, 0x18, 0x03};
+    uint8_t orp[] = {0x02, 0x00, 0x84, 0xFF, 0xFF, 0x80, 0x00, 0x38, 0x10, 0x4C, 0xC4, 0x0B, 0xBC, 0x02, 0x8D, 0x03};
+    int before = unknown_buffer_record_count;
+
+    TEST_ASSERT(decode_message(ph, sizeof(ph), &test_ctx), "pH setpoint register decoded");
+    TEST_ASSERT(test_pool_state.ph_setpoint_valid && test_pool_state.ph_setpoint == 74,
+                "Register 0xC3 sets the pH setpoint to 7.4");
+    TEST_ASSERT(!test_pool_state.orp_setpoint_valid, "Register 0xC3 leaves the ORP setpoint alone");
+    TEST_ASSERT(decode_message(orp, sizeof(orp), &test_ctx), "ORP setpoint register decoded");
+    TEST_ASSERT(test_pool_state.orp_setpoint_valid && test_pool_state.orp_setpoint == 700,
+                "Register 0xC4 sets the ORP setpoint to 700 mV");
+    TEST_ASSERT(unknown_buffer_record_count == before, "Setpoint registers are not flagged");
+}
+
+/**
+ * Test: the chlorinator cell register (0xE8, slot 0x0B) reads as running for
+ * any non-zero value, including one with a zero high byte. Frames are from
+ * real Viron captures.
+ */
+void test_chlor_cell_running_register(void)
+{
+    init_test_context();
+    uint8_t off[]  = {0x02, 0x00, 0x84, 0xFF, 0xFF, 0x80, 0x00, 0x38, 0x10, 0x4C, 0xE8, 0x0B, 0x00, 0x00, 0xF3, 0x03};
+    uint8_t low[]  = {0x02, 0x00, 0x84, 0xFF, 0xFF, 0x80, 0x00, 0x38, 0x10, 0x4C, 0xE8, 0x0B, 0xE5, 0x00, 0xD8, 0x03};
+    uint8_t high[] = {0x02, 0x00, 0x84, 0xFF, 0xFF, 0x80, 0x00, 0x38, 0x10, 0x4C, 0xE8, 0x0B, 0x8C, 0x01, 0x80, 0x03};
+
+    TEST_ASSERT(!test_pool_state.chlor_cell_running_valid, "Cell state starts unknown");
+    TEST_ASSERT(decode_message(low, sizeof(low), &test_ctx), "Cell register decoded");
+    TEST_ASSERT(test_pool_state.chlor_cell_running_valid && test_pool_state.chlor_cell_running,
+                "Cell runs at 229 (high byte zero)");
+    TEST_ASSERT(decode_message(off, sizeof(off), &test_ctx), "Cell register decoded at zero");
+    TEST_ASSERT(test_pool_state.chlor_cell_running_valid && !test_pool_state.chlor_cell_running,
+                "Cell is not running at 0");
+    TEST_ASSERT(decode_message(high, sizeof(high), &test_ctx), "Cell register decoded at 396");
+    TEST_ASSERT(test_pool_state.chlor_cell_running, "Cell runs at 396");
+}
+
+/**
  * Test: the chlorinator statistics registers (0xE0-0xE6, slot 0x0B), at their
  * three payload widths, land in their own chlor_stats slots without being
  * flagged as undocumented. Frames are from real Viron Chlorinator captures.
@@ -2758,6 +2802,8 @@ int main(void)
     test_decode_chlor_set_pump_mode_bad_byte0();
     test_decode_chlor_set_pump_mode_bad_mode();
     test_vx11s_backwash_state();
+    test_chlor_setpoint_registers();
+    test_chlor_cell_running_register();
 
     // Pump tests
     printf("\n--- Pump Tests ---\n");

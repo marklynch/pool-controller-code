@@ -387,6 +387,8 @@ typedef struct {
     bool chlor_mode_valid;
     uint32_t chlor_stats[CHLOR_STAT_COUNT];   // Chlorinator statistics, indexed by chlor_stat_t
     bool chlor_stats_valid[CHLOR_STAT_COUNT];
+    bool chlor_cell_running;          // Cell energised: register 0xE8, slot 0x0B is non-zero (Viron)
+    bool chlor_cell_running_valid;
     uint8_t chlor_output_level;       // Chlorine output level 1–8 (from VX 11S v3, address 0x0081)
     bool chlor_output_level_valid;
 

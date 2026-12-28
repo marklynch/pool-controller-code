@@ -1127,6 +1127,36 @@ static bool handle_chlor_statistic(
 }
 
 /**
+ * Handler: Viron Chlorinator cell running
+ * Register 0xE8, Slot 0x0B, 2-byte little-endian: 0 while the cell is off,
+ * non-zero while it runs. What the value measures is unknown, so only
+ * running / not running is stored and the raw value is logged.
+ */
+static bool handle_chlor_cell_running(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    if (payload_len < 4) return false;
+
+    uint16_t raw = UINT16_LE(payload, 2);
+    bool running = raw != 0;
+    ESP_LOGI(TAG, "%s Chlorinator cell - %s (raw %u)", addr_info, running ? "running" : "not running", raw);
+
+    if (!state_lock(ctx, "chlorinator cell running")) return true;
+    ctx->pool_state->chlor_cell_running = running;
+    ctx->pool_state->chlor_cell_running_valid = true;
+    state_unlock(ctx, true);
+
+    if (ctx->enable_mqtt) {
+        mqtt_publish_chlorinator(ctx->pool_state);
+    }
+
+    return true;
+}
+
+/**
  * Handler: Viron Chlorinator unknown countdown
  * Register 0xE9, Slot 0x0B. 2-byte little-endian countdown in 1/5 s units
  * (300 = 1 minute) + 2 bytes only ever seen as 00 00. What it counts down to
@@ -2652,6 +2682,27 @@ static bool handle_chlor_output_level(
 }
 
 /**
+ * Store a chlorinator setpoint and publish it. slot is CHLOR_SLOT_PH (value is
+ * pH x 10) or CHLOR_SLOT_ORP (mV).
+ */
+static void store_chlor_setpoint(uint8_t slot, uint16_t value, message_decoder_context_t *ctx)
+{
+    if (!state_lock(ctx, "chlorinator setpoint")) return;
+    if (slot == CHLOR_SLOT_PH) {
+        ctx->pool_state->ph_setpoint = value;
+        ctx->pool_state->ph_setpoint_valid = true;
+    } else {
+        ctx->pool_state->orp_setpoint = value;
+        ctx->pool_state->orp_setpoint_valid = true;
+    }
+    state_unlock(ctx, true);
+
+    if (ctx->enable_mqtt) {
+        mqtt_publish_chlorinator(ctx->pool_state);
+    }
+}
+
+/**
  * Handler: Chlorinator pH setpoint (CMD 0x1D, channel 0x01) — source-agnostic.
  * Same `{channel, value_lo, value_hi}` payload from both 0x0090 RolaChem and
  * 0x0084 Viron chlorinators.
@@ -2667,16 +2718,7 @@ static bool handle_chlor_ph_setpoint(
     uint16_t value = UINT16_LE(payload, 1);
     ESP_LOGI(TAG, "%s Chlorinator pH setpoint - %.1f", addr_info, value / (double)CHLOR_PH_SCALE);
 
-    // Update state and publish
-    if (!state_lock(ctx, "pH setpoint")) return true;
-    ctx->pool_state->ph_setpoint = value;
-    ctx->pool_state->ph_setpoint_valid = true;
-    state_unlock(ctx, true);
-
-    if (ctx->enable_mqtt) {
-        mqtt_publish_chlorinator(ctx->pool_state);
-    }
-
+    store_chlor_setpoint(CHLOR_SLOT_PH, value, ctx);
     return true;
 }
 
@@ -2696,14 +2738,31 @@ static bool handle_chlor_orp_setpoint(
     uint16_t value = UINT16_LE(payload, 1);
     ESP_LOGI(TAG, "%s Chlorinator ORP setpoint - %d mV", addr_info, value);
 
-    // Update state and publish
-    if (!state_lock(ctx, "ORP setpoint")) return true;
-    ctx->pool_state->orp_setpoint = value;
-    ctx->pool_state->orp_setpoint_valid = true;
-    state_unlock(ctx, true);
+    store_chlor_setpoint(CHLOR_SLOT_ORP, value, ctx);
+    return true;
+}
 
-    if (ctx->enable_mqtt) {
-        mqtt_publish_chlorinator(ctx->pool_state);
+/**
+ * Handler: Viron Chlorinator setpoint registers
+ * Registers 0xC3 (pH x 10) and 0xC4 (ORP, mV), Slot 0x0B, 2-byte little-endian.
+ * Sent straight after the CMD 0x1D carrying the same value when a setpoint is
+ * changed, so they update the same state.
+ */
+static bool handle_chlor_setpoint_register(
+    const uint8_t *data, int len,
+    const uint8_t *payload, int payload_len,
+    const char *addr_info,
+    message_decoder_context_t *ctx)
+{
+    if (payload_len < 4) return false;
+
+    uint16_t value = UINT16_LE(payload, 2);
+    if (payload[0] == REG_ID_CHLOR_PH_SETPOINT) {
+        ESP_LOGI(TAG, "%s Chlorinator pH setpoint register - %.1f", addr_info, value / (double)CHLOR_PH_SCALE);
+        store_chlor_setpoint(CHLOR_SLOT_PH, value, ctx);
+    } else {  // REG_ID_CHLOR_ORP_SETPOINT — the dispatch table routes only 0xC3/0xC4 here
+        ESP_LOGI(TAG, "%s Chlorinator ORP setpoint register - %d mV", addr_info, value);
+        store_chlor_setpoint(CHLOR_SLOT_ORP, value, ctx);
     }
 
     return true;
@@ -4542,6 +4601,13 @@ static const register_handler_t REGISTER_HANDLERS[] = {
     {REG_ID_CHLOR_LOWEST_ORP,        REG_ID_CHLOR_LOWEST_ORP,        0x0B, handle_chlor_statistic,         "Lowest ORP Measured"},
     {REG_ID_CHLOR_HIGHEST_ORP,       REG_ID_CHLOR_HIGHEST_ORP,       0x0B, handle_chlor_statistic,         "Highest ORP Measured"},
     {REG_ID_CHLOR_PREV_DAY_CELL_LOAD, REG_ID_CHLOR_PREV_DAY_CELL_LOAD, 0x0B, handle_chlor_statistic,       "Previous Day Cell Load"},
+
+    // Viron Chlorinator setpoints (slot 0x0B, registers 0xC3 = pH, 0xC4 = ORP): same values as CMD 0x1D
+    {REG_ID_CHLOR_PH_SETPOINT,       REG_ID_CHLOR_PH_SETPOINT,       0x0B, handle_chlor_setpoint_register, "Chlorinator pH Setpoint"},
+    {REG_ID_CHLOR_ORP_SETPOINT,      REG_ID_CHLOR_ORP_SETPOINT,      0x0B, handle_chlor_setpoint_register, "Chlorinator ORP Setpoint"},
+
+    // Viron Chlorinator cell (slot 0x0B, register 0xE8): non-zero while running
+    {REG_ID_CHLOR_CELL_RUNNING,      REG_ID_CHLOR_CELL_RUNNING,      0x0B, handle_chlor_cell_running,      "Cell Running"},
 
     // Viron Chlorinator unknowns (slot 0x0B, registers 0xE9/0xEA) — meaning
     // unknown; log-only and always recorded as undocumented for research
