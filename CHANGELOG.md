@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - GitHub releases now take their notes from the version's section of this changelog, followed by the generated list of pull requests. A tag with no changelog section fails before anything is built
 ### Fixed
+- Fixed the Heater 1 switch in Home Assistant, and the dashboard, showing a Connect Inbuilt heater as On for up to several minutes after a switch between Pool and Spa turned it off. The Touchscreen doesn't send the on/off register (`0xE6`) at that point, so the state now also follows the heater bit in its configuration broadcast (CMD `0x26`), sent within a second of the change and every minute
 ### Removed
 ### Deprecated
 ### Security
