@@ -22,6 +22,7 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_app_desc.h"
+#include "esp_app_format.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "nvs_flash.h"
@@ -1567,6 +1568,33 @@ static esp_err_t update_get_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// Every app image starts with these: the app description is the first thing in
+// its first segment
+#define FIRMWARE_APP_DESC_OFFSET (sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t))
+#define FIRMWARE_HEADER_LEN      (FIRMWARE_APP_DESC_OFFSET + sizeof(esp_app_desc_t))
+_Static_assert(FIRMWARE_HEADER_LEN <= HTTP_OTA_BUFFER_SIZE, "The firmware header must fit the upload buffer");
+
+// Check the first FIRMWARE_HEADER_LEN bytes of an upload. Returns NULL for an
+// app image for this chip, or what is wrong. This only catches the wrong file:
+// esp_ota_end() validates the whole image.
+static const char *firmware_header_error(const char *data)
+{
+    const esp_image_header_t *image = (const esp_image_header_t *)data;
+    const esp_app_desc_t *app = (const esp_app_desc_t *)(data + FIRMWARE_APP_DESC_OFFSET);
+
+    if (image->magic != ESP_IMAGE_HEADER_MAGIC) {
+        return "Not a firmware file";
+    }
+    if (image->chip_id != CONFIG_IDF_FIRMWARE_CHIP_ID) {
+        return "Firmware is for a different chip";
+    }
+    // The release's full image starts with the bootloader, which has none
+    if (app->magic_word != ESP_APP_DESC_MAGIC_WORD) {
+        return "Not an update image - use the release's update file, not the full one";
+    }
+    return NULL;
+}
+
 // Write the uploaded image to the other OTA slot and select it for the next
 // boot. The caller has checked the size and holds the update lock. On failure,
 // sends the error and returns ESP_FAIL, which closes the connection.
@@ -1598,25 +1626,19 @@ static esp_err_t receive_firmware(httpd_req_t *req)
     }
     ESP_LOGI(TAG, "Writing to partition: %s at offset 0x%lx", update_partition->label, update_partition->address);
 
-    // Start OTA update
-    esp_err_t err = esp_ota_begin(update_partition, OTA_SIZE_UNKNOWN, &ota_handle);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_ota_begin failed: %s", esp_err_to_name(err));
-        send_json(req, "{\"success\":false,\"message\":\"OTA begin failed\"}");
-        return ESP_FAIL;
-    }
-
-    // Read and write firmware data
+    // Read and write firmware data. ota_handle stays 0, which esp_ota_abort()
+    // ignores, until the header has been checked.
+    esp_err_t err;
     const size_t buf_size = HTTP_OTA_BUFFER_SIZE;
     char *buf = malloc(buf_size);
     if (buf == NULL) {
-        esp_ota_abort(ota_handle);
         send_json(req, "{\"success\":false,\"message\":\"Memory allocation failed\"}");
         return ESP_FAIL;
     }
 
     int remaining = req->content_len;
     int received = 0;
+    size_t buffered = 0;   // Bytes in buf not yet written
     ESP_LOGI(TAG, "Firmware size: %d bytes", remaining);
 
     // Socket timeouts are retried, but only until the upload deadline, which
@@ -1632,8 +1654,8 @@ static esp_err_t receive_firmware(httpd_req_t *req)
             send_json(req, "{\"success\":false,\"message\":\"Upload timed out\"}");
             return ESP_FAIL;
         }
-        size_t recv_size = MIN(remaining, buf_size);
-        int recv_len = httpd_req_recv(req, buf, recv_size);
+        size_t recv_size = MIN((size_t)remaining, buf_size - buffered);
+        int recv_len = httpd_req_recv(req, buf + buffered, recv_size);
         if (recv_len == HTTPD_SOCK_ERR_TIMEOUT) {
             continue;
         }
@@ -1647,7 +1669,35 @@ static esp_err_t receive_firmware(httpd_req_t *req)
             return ESP_FAIL;
         }
 
-        err = esp_ota_write(ota_handle, (const void *)buf, recv_len);
+        received += recv_len;
+        remaining -= recv_len;
+        buffered += recv_len;
+
+        // Check the header before esp_ota_begin(), which erases the slot
+        // holding the previous firmware
+        if (ota_handle == 0) {
+            if (buffered < FIRMWARE_HEADER_LEN) {
+                continue;
+            }
+            const char *problem = firmware_header_error(buf);
+            if (problem) {
+                ESP_LOGE(TAG, "Upload refused: %s", problem);
+                free(buf);
+                char resp[128];
+                snprintf(resp, sizeof(resp), "{\"success\":false,\"message\":\"%s\"}", problem);
+                send_json(req, resp);
+                return ESP_FAIL;
+            }
+            err = esp_ota_begin(update_partition, OTA_SIZE_UNKNOWN, &ota_handle);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "esp_ota_begin failed: %s", esp_err_to_name(err));
+                free(buf);
+                send_json(req, "{\"success\":false,\"message\":\"OTA begin failed\"}");
+                return ESP_FAIL;
+            }
+        }
+
+        err = esp_ota_write(ota_handle, buf, buffered);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "esp_ota_write failed: %s", esp_err_to_name(err));
             free(buf);
@@ -1655,8 +1705,7 @@ static esp_err_t receive_firmware(httpd_req_t *req)
             send_json(req, "{\"success\":false,\"message\":\"OTA write failed\"}");
             return ESP_FAIL;
         }
-        received += recv_len;
-        remaining -= recv_len;
+        buffered = 0;
 
         // Log progress
         if (received % (100 * 1024) == 0 || remaining == 0) {
@@ -1696,8 +1745,9 @@ static esp_err_t update_post_handler(httpd_req_t *req)
 {
     // Checked before anything is erased: the other slot holds the previous
     // firmware, which a bad request shouldn't cost
-    if (req->content_len == 0 || req->content_len > OTA_MAX_FIRMWARE_SIZE) {
-        ESP_LOGE(TAG, "Invalid firmware size: %zu (must be 1–%d bytes)", req->content_len, OTA_MAX_FIRMWARE_SIZE);
+    if (req->content_len < FIRMWARE_HEADER_LEN || req->content_len > OTA_MAX_FIRMWARE_SIZE) {
+        ESP_LOGE(TAG, "Invalid firmware size: %zu (must be %zu–%d bytes)",
+                 req->content_len, FIRMWARE_HEADER_LEN, OTA_MAX_FIRMWARE_SIZE);
         send_json(req, "{\"success\":false,\"message\":\"Invalid firmware size\"}");
         return ESP_FAIL;
     }
