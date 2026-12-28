@@ -1567,7 +1567,10 @@ static esp_err_t update_get_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
-static esp_err_t update_post_handler(httpd_req_t *req)
+// Write the uploaded image to the other OTA slot and select it for the next
+// boot. The caller has checked the size and holds the update lock. On failure,
+// sends the error and returns ESP_FAIL, which closes the connection.
+static esp_err_t receive_firmware(httpd_req_t *req)
 {
     esp_ota_handle_t ota_handle = 0;
     const esp_partition_t *update_partition = NULL;
@@ -1613,25 +1616,25 @@ static esp_err_t update_post_handler(httpd_req_t *req)
     }
 
     int remaining = req->content_len;
-    if (remaining <= 0 || remaining > OTA_MAX_FIRMWARE_SIZE) {
-        ESP_LOGE(TAG, "Invalid firmware size: %d (must be 1–%d bytes)", remaining, OTA_MAX_FIRMWARE_SIZE);
-        free(buf);
-        esp_ota_abort(ota_handle);
-        send_json(req, "{\"success\":false,\"message\":\"Invalid firmware size\"}");
-        return ESP_FAIL;
-    }
-
     int received = 0;
     ESP_LOGI(TAG, "Firmware size: %d bytes", remaining);
 
-    // Socket timeouts are retried, but only until the upload deadline, so a
-    // stalled client can't hold the (single) HTTP server task forever
+    // Socket timeouts are retried, but only until the upload deadline, which
+    // also stops a client that keeps sending slowly, so neither can hold the
+    // (single) HTTP server task forever
     const int64_t deadline_us = esp_timer_get_time() + (int64_t)OTA_UPLOAD_TIMEOUT_MS * 1000;
 
     while (remaining > 0) {
+        if (esp_timer_get_time() >= deadline_us) {
+            ESP_LOGE(TAG, "Firmware upload timed out after %d/%d bytes", received, req->content_len);
+            free(buf);
+            esp_ota_abort(ota_handle);
+            send_json(req, "{\"success\":false,\"message\":\"Upload timed out\"}");
+            return ESP_FAIL;
+        }
         size_t recv_size = MIN(remaining, buf_size);
         int recv_len = httpd_req_recv(req, buf, recv_size);
-        if (recv_len == HTTPD_SOCK_ERR_TIMEOUT && esp_timer_get_time() < deadline_us) {
+        if (recv_len == HTTPD_SOCK_ERR_TIMEOUT) {
             continue;
         }
         // 0 means the client closed the connection mid-upload
@@ -1686,7 +1689,31 @@ static esp_err_t update_post_handler(httpd_req_t *req)
     }
 
     ESP_LOGI(TAG, "OTA update successful!");
+    return ESP_OK;
+}
 
+static esp_err_t update_post_handler(httpd_req_t *req)
+{
+    // Checked before anything is erased: the other slot holds the previous
+    // firmware, which a bad request shouldn't cost
+    if (req->content_len == 0 || req->content_len > OTA_MAX_FIRMWARE_SIZE) {
+        ESP_LOGE(TAG, "Invalid firmware size: %zu (must be 1–%d bytes)", req->content_len, OTA_MAX_FIRMWARE_SIZE);
+        send_json(req, "{\"success\":false,\"message\":\"Invalid firmware size\"}");
+        return ESP_FAIL;
+    }
+
+    if (!firmware_update_lock()) {
+        ESP_LOGW(TAG, "Upload refused: an update or release check is already running");
+        send_json(req, "{\"success\":false,\"message\":\"An update or release check is already running\"}");
+        return ESP_FAIL;
+    }
+    esp_err_t err = receive_firmware(req);
+    if (err != ESP_OK) {
+        firmware_update_unlock();
+        return err;
+    }
+
+    // Keep the lock until the restart, so nothing overwrites the new image
     send_json(req, "{\"success\":true,\"message\":\"Update installed\"}");
 
     // Restart after a delay

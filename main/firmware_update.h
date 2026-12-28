@@ -77,6 +77,13 @@ void firmware_update_set_auto_check(bool enabled);
 // running, or ESP_ERR_NOT_FOUND if `tag` is not a known release.
 esp_err_t firmware_update_start_install(const char *tag);
 
+// Claim the update slot for a manual upload, so it can't overlap a GitHub
+// install writing to the same partition (or a release check). Returns false
+// without waiting if one is running. Release it with firmware_update_unlock()
+// if the upload fails; after a successful one, keep it until the restart.
+bool firmware_update_lock(void);
+void firmware_update_unlock(void);
+
 // Publish the current update state to the Home Assistant MQTT update entity.
 // Called internally after checks/installs; also called on MQTT (re)connect so
 // the retained state matches the device.

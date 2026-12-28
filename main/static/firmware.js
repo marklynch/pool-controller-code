@@ -171,7 +171,7 @@
       }
     });
     xhr.addEventListener('error', function () {
-      showAlert(status, 'Network error during upload', 'danger');
+      showAlert(status, 'Upload interrupted. The device may be busy with another update or release check - try again in a minute.', 'danger');
     });
     xhr.addEventListener('timeout', function () {
       showAlert(status, 'Upload timeout - try again', 'danger');
