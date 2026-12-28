@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - Changing the MQTT broker or port without entering a password now clears the saved password. It was kept before, so anyone on the network could point the device at their own broker and read the old broker's password from the login. The MQTT page says so under the password field
 - Fixed the Internet Gateway's WiFi password being shown in the logs, the TCP bridge, the Debug Log and the Unknown messages page when the Touchscreen's write of it was damaged on the bus. The password was masked only in an intact frame. It is now recognised as the bytes arrive, so it stays masked when any one byte of the frame is wrong, and is replaced with `2A` bytes before a damaged frame is captured
+- The device's pages can no longer be shown inside a frame on another page. Another website could load one invisibly and line up a switch, such as **Enable TCP bridge**, under something the user clicks, getting past the cross-site check. This also stops the pages being embedded in a Home Assistant dashboard (the Webpage card); link to them instead
 
 ## [2.5.0] - 2026-12-26
 ### Added

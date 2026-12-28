@@ -145,6 +145,10 @@ static void send_page_start(httpd_req_t *req, const char *title, web_page_t page
 {
     const char *ver = asset_version();
     httpd_resp_set_type(req, "text/html; charset=UTF-8");
+    // No framing: a click hijacked in a hidden frame would carry this device's
+    // own Origin, so web_origin's check would let its POST through
+    httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
+    httpd_resp_set_hdr(req, "Content-Security-Policy", "frame-ancestors 'none'");
     send_str(req,
         "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
