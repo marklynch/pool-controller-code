@@ -1429,35 +1429,39 @@ static esp_err_t mqtt_config_post_handler(httpd_req_t *req)
     const mqtt_config_t saved = config;
 
     cJSON *json = cJSON_Parse(content);
-    if (json) {
-        cJSON *enabled_item  = cJSON_GetObjectItem(json, "enabled");
-        cJSON *broker_item   = cJSON_GetObjectItem(json, "broker");
-        cJSON *port_item     = cJSON_GetObjectItem(json, "port");
-        cJSON *username_item = cJSON_GetObjectItem(json, "username");
-        cJSON *password_item = cJSON_GetObjectItem(json, "password");
-
-        if (cJSON_IsBool(enabled_item)) {
-            config.enabled = cJSON_IsTrue(enabled_item);
-        }
-        if (cJSON_IsString(broker_item) && broker_item->valuestring) {
-            strncpy(config.broker, broker_item->valuestring, sizeof(config.broker) - 1);
-        }
-        if (cJSON_IsNumber(port_item)) {
-            config.port = (uint16_t)port_item->valueint;
-        }
-        if (cJSON_IsString(username_item) && username_item->valuestring) {
-            strncpy(config.username, username_item->valuestring, sizeof(config.username) - 1);
-        }
-        // An empty password keeps the saved one, but only for the same broker:
-        // sending it to a different one would disclose it.
-        if (cJSON_IsString(password_item) && password_item->valuestring &&
-            password_item->valuestring[0] != '\0') {
-            strncpy(config.password, password_item->valuestring, sizeof(config.password) - 1);
-        } else if (strcmp(config.broker, saved.broker) != 0 || config.port != saved.port) {
-            config.password[0] = '\0';
-        }
+    if (!cJSON_IsObject(json)) {
         cJSON_Delete(json);
+        send_json(req, "{\"success\":false,\"message\":\"Invalid request\"}");
+        return ESP_OK;
     }
+
+    cJSON *enabled_item  = cJSON_GetObjectItem(json, "enabled");
+    cJSON *broker_item   = cJSON_GetObjectItem(json, "broker");
+    cJSON *port_item     = cJSON_GetObjectItem(json, "port");
+    cJSON *username_item = cJSON_GetObjectItem(json, "username");
+    cJSON *password_item = cJSON_GetObjectItem(json, "password");
+
+    if (cJSON_IsBool(enabled_item)) {
+        config.enabled = cJSON_IsTrue(enabled_item);
+    }
+    if (cJSON_IsString(broker_item) && broker_item->valuestring) {
+        strncpy(config.broker, broker_item->valuestring, sizeof(config.broker) - 1);
+    }
+    if (cJSON_IsNumber(port_item)) {
+        config.port = (uint16_t)port_item->valueint;
+    }
+    if (cJSON_IsString(username_item) && username_item->valuestring) {
+        strncpy(config.username, username_item->valuestring, sizeof(config.username) - 1);
+    }
+    // An empty password keeps the saved one, but only for the same broker:
+    // sending it to a different one would disclose it.
+    if (cJSON_IsString(password_item) && password_item->valuestring &&
+        password_item->valuestring[0] != '\0') {
+        strncpy(config.password, password_item->valuestring, sizeof(config.password) - 1);
+    } else if (strcmp(config.broker, saved.broker) != 0 || config.port != saved.port) {
+        config.password[0] = '\0';
+    }
+    cJSON_Delete(json);
 
     ESP_LOGI(TAG, "Received MQTT config: enabled=%d, broker=%s, port=%d",
              config.enabled, config.broker, config.port);

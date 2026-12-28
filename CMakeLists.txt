@@ -34,3 +34,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(pool-controller)
+
+# cJSON parses nested arrays and objects by recursion, up to 1000 levels by
+# default: a 511-byte request body could overflow the HTTP task's stack. It also
+# limits what we print, which nests only a few levels deep.
+idf_component_get_property(json_lib json COMPONENT_LIB)
+target_compile_definitions(${json_lib} PRIVATE CJSON_NESTING_LIMIT=16)
