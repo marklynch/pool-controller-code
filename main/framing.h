@@ -74,6 +74,16 @@ framing_packet_type_t framing_classify_packet(uint8_t frame_type_hi, uint8_t fra
 #define FRAMING_SECRET_SLOT            0x07
 #define FRAMING_SECRET_VALUE_OFFSET    12    // First value byte, after register ID and slot
 
+// A damaged frame can't be masked by position, so framing_add_bytes also marks
+// secret bytes as they arrive: those after CMD, register and slot at their usual
+// spacing, any two of the three being enough in case one is the damaged byte.
+// The marks survive resyncs and reads that split the frame. Marked bytes are
+// logged as "**" and handed back for capture as FRAMING_REDACTED_BYTE; valid
+// frames are always handed back unchanged.
+#define FRAMING_SECRET_MATCH_LEN       5     // CMD, LEN, header checksum, register, slot
+#define FRAMING_SECRET_MAX_LEN         66    // Longest WiFi password (64) + data checksum + END
+#define FRAMING_REDACTED_BYTE          0x2A  // '*'
+
 // Each byte formats as "XX ": two hex digits and a space
 #define FRAMING_HEX_CHARS_PER_BYTE     3
 
@@ -105,7 +115,10 @@ int framing_build(uint16_t dst, uint8_t cmd, const uint8_t *payload, int n,
 // Context structure holding the reassembly buffer
 typedef struct {
     uint8_t buffer[BUS_MESSAGE_MAX_SIZE];
+    bool secret[BUS_MESSAGE_MAX_SIZE];         // Marks the secret bytes of buffer
     int len;
+    uint8_t recent[FRAMING_SECRET_MATCH_LEN];  // Last bytes received, newest last
+    int secret_left;                           // Bytes still to mark as secret
 } framing_buffer_t;
 
 /**
@@ -120,10 +133,18 @@ void framing_init(framing_buffer_t *fb);
 bool framing_add_bytes(framing_buffer_t *fb, const uint8_t *data, int len);
 
 /**
+ * Empty the buffer, writing the discarded bytes to out_frame and out_len
+ * (either may be NULL) with secret bytes redacted. Unlike framing_init, keeps
+ * track of a secret whose remaining bytes haven't arrived yet.
+ */
+void framing_discard(framing_buffer_t *fb, uint8_t *out_frame, int *out_len);
+
+/**
  * Extract one complete message from the reassembly buffer.
  * On FRAMING_FRAME_READY the frame is written to out_frame and out_len; on
  * every other resync result (NO_START / BAD_*) the bytes that triggered the
- * resync are written there instead, so the caller can capture them.
+ * resync are written there instead, so the caller can capture them, with
+ * secret bytes redacted.
  * FRAMING_NEED_MORE_DATA means stop and wait; all other results mean call
  * again immediately.
  */

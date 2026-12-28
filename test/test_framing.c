@@ -340,6 +340,113 @@ static void run_hex_mask_test(int *passed, int *failed) {
     if (ok) (*passed)++; else (*failed)++;
 }
 
+// True if any two neighbouring password bytes appear in `data`
+static bool leaks_password(const uint8_t *data, int len, const char *password) {
+    for (int i = 0; i + 1 < len; i++) {
+        for (size_t j = 0; password[j + 1]; j++) {
+            if (data[i] == (uint8_t)password[j] && data[i + 1] == (uint8_t)password[j + 1]) return true;
+        }
+    }
+    return false;
+}
+
+// The same, for the hex in the captured log lines
+static bool log_leaks_password(const char *password) {
+    for (size_t j = 0; password[j + 1]; j++) {
+        char pair[8];
+        snprintf(pair, sizeof(pair), "%02X %02X", password[j], password[j + 1]);
+        if (strstr(log_capture_buf, pair)) return true;
+    }
+    return false;
+}
+
+// Damage each byte of a Gateway WiFi password write in turn, to every value,
+// and feed it in chunks of several sizes, alone and followed by another frame.
+// No resync log line or captured bytes may show the password, and the frame
+// after it must still be recovered intact whenever it is with nothing masked.
+static void run_damaged_secret_test(int *passed, int *failed) {
+    printf("Checking a damaged password write is masked ...\n");
+    static const char password[] = "ssidpwdQXZ";
+    static const int chunk_sizes[] = {1, 5, 13, BUS_MESSAGE_MAX_SIZE};
+    enum { PW_LEN = sizeof(password) - 1, FRAME_LEN = FRAMING_MIN_DATA_LEN + 2 + PW_LEN };
+
+    uint8_t payload[2 + PW_LEN] = {FRAMING_SECRET_REG_ID, FRAMING_SECRET_SLOT};
+    memcpy(&payload[2], password, PW_LEN);
+    uint8_t good[BUS_MESSAGE_MAX_SIZE];
+    framing_build(ADDR_INTERNET_GATEWAY, FRAMING_CMD_REGISTER_WRITE, payload, sizeof(payload),
+                  good, sizeof(good));
+    int next_len = framing_build(ADDR_BROADCAST, 0x0A, (const uint8_t[]){1, 2}, 2,
+                                 &good[FRAME_LEN], sizeof(good) - FRAME_LEN);
+
+    int runs = 0, leaks = 0, altered = 0, recovered = 0;
+    for (int pos = 0; pos < FRAME_LEN; pos++) {
+        for (int value = 0; value < 256; value++) {
+            if (value == good[pos]) continue;
+            uint8_t bytes[BUS_MESSAGE_MAX_SIZE];
+            memcpy(bytes, good, sizeof(bytes));
+            bytes[pos] = (uint8_t)value;
+            for (size_t c = 0; c < sizeof(chunk_sizes) / sizeof(chunk_sizes[0]); c++) {
+                for (int with_next = 0; with_next < 2; with_next++) {
+                    int total = FRAME_LEN + (with_next ? next_len : 0);
+                    framing_buffer_t fb;
+                    framing_init(&fb);
+                    log_capture_reset();
+                    bool leak = false;
+                    for (int at = 0; at < total; at += chunk_sizes[c]) {
+                        framing_add_bytes(&fb, &bytes[at], MIN(chunk_sizes[c], total - at));
+                        uint8_t out[BUS_MESSAGE_MAX_SIZE];
+                        int out_len;
+                        framing_result_t r;
+                        while ((r = framing_process_next(&fb, out, &out_len)) != FRAMING_NEED_MORE_DATA) {
+                            if (r != FRAMING_FRAME_READY) {
+                                leak |= leaks_password(out, out_len, password);
+                            } else if (with_next && out_len == next_len &&
+                                       memcmp(out, &good[FRAME_LEN], next_len) == 0) {
+                                recovered++;
+                            } else {
+                                altered++;
+                            }
+                        }
+                    }
+                    leak |= log_leaks_password(password);
+                    if (leak && leaks++ == 0) {
+                        printf("    first leak: byte %d = %02X, chunks of %d\n%s\n",
+                               pos, value, chunk_sizes[c], log_capture_buf);
+                    }
+                    runs++;
+                }
+            }
+        }
+    }
+    bool ok = leaks == 0 && altered == 0 && recovered > 0;
+    printf("  %d runs, %d leaks, %d unexpected frames, %d following frames recovered -> %s\n",
+           runs, leaks, altered, recovered, ok ? "PASS" : "FAIL");
+    if (ok) (*passed)++; else (*failed)++;
+
+    // An overflow capture is redacted too, and the rest of a value that
+    // arrives after it stays masked
+    framing_buffer_t fb;
+    uint8_t out[BUS_MESSAGE_MAX_SIZE];
+    int out_len;
+    framing_init(&fb);
+    framing_add_bytes(&fb, good, FRAMING_SECRET_VALUE_OFFSET + 4);
+    framing_discard(&fb, out, &out_len);
+    ok = out_len == FRAMING_SECRET_VALUE_OFFSET + 4 && fb.len == 0 && !leaks_password(out, out_len, password);
+    framing_add_bytes(&fb, &good[FRAMING_SECRET_VALUE_OFFSET + 4], PW_LEN - 4);
+    framing_discard(&fb, out, &out_len);
+    ok = ok && out_len == PW_LEN - 4 && !leaks_password(out, out_len, password);
+    printf("  discarded buffer redacted -> %s\n", ok ? "PASS" : "FAIL");
+    if (ok) (*passed)++; else (*failed)++;
+
+    // An undamaged write still comes back whole, for the decoder
+    framing_init(&fb);
+    framing_add_bytes(&fb, good, FRAME_LEN);
+    ok = framing_process_next(&fb, out, &out_len) == FRAMING_FRAME_READY &&
+         out_len == FRAME_LEN && memcmp(out, good, FRAME_LEN) == 0;
+    printf("  valid write handed back unchanged -> %s\n", ok ? "PASS" : "FAIL");
+    if (ok) (*passed)++; else (*failed)++;
+}
+
 // framing_format_hex_prefix formats the first bytes of a longer frame, as the
 // unknown buffer stores them, masking by the whole frame's length: a 63-char
 // password makes a 77-byte frame, longer than the 64 bytes stored.
@@ -581,6 +688,7 @@ int main(int argc, char **argv) {
     run_overflow_test(&passed, &failed);
     run_hex_mask_test(&passed, &failed);
     run_hex_prefix_test(&passed, &failed);
+    run_damaged_secret_test(&passed, &failed);
     run_build_test(&passed, &failed);
 
     // Property test: feeding the same bytes split at any boundary must recover

@@ -32,7 +32,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     for (size_t pos = 0; pos < size; pos += CHUNK_SIZE) {
         int n = (int)(size - pos < CHUNK_SIZE ? size - pos : CHUNK_SIZE);
         if (!framing_add_bytes(&fb, data + pos, n)) {
-            framing_init(&fb);
+            framing_discard(&fb, NULL, NULL);
             framing_add_bytes(&fb, data + pos, n);
         }
 
