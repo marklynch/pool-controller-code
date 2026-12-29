@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+### Changed
+### Fixed
+### Removed
+### Deprecated
+### Security
+
+## [2.6.0] - 2026-12-29
+### Added
 - Added a **Cell Running** binary sensor in Home Assistant for the Viron Chlorinator, also shown on the dashboard and as `cell_running` in `/status`. It is on while register `0xE8`, slot `0x0B` is non-zero. The bridge only listens for this register, so it needs an Internet Gateway polling it, and follows the cell to within about 3 minutes
 - Decoded the Viron Chlorinator's pH and ORP setpoint registers (`0xC3` and `0xC4`, slot `0x0B`), which it sends when a setpoint changes. They carry the same values as CMD `0x1D` and update the same setpoints, instead of being logged as unhandled registers
 ### Changed
@@ -16,8 +24,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed the web UI freezing for 10 seconds or more when a browser showing the Debug Log stopped receiving, for example on weak WiFi or when its computer went to sleep. Other pages stalled, and a log downloaded at that moment could say `unavailable (Timed out)` instead of the device summary. The device now holds log lines until the browser has room, marks any it has to drop, and disconnects a browser that stays stuck for 5 seconds; the page reconnects by itself
 - Fixed the web UI being able to refuse new connections while MQTT was connected, once 6 browser connections were open. The device's socket limit is raised from 10 to 16, and connections from browsers that disappeared without closing them are now dropped after about 45 seconds
 - Fixed the Heater 1 switch in Home Assistant, and the dashboard, showing a Connect Inbuilt heater as On for up to several minutes after a switch between Pool and Spa turned it off. The Touchscreen doesn't send the on/off register (`0xE6`) at that point, so the state now also follows the heater bit in its configuration broadcast (CMD `0x26`), sent within a second of the change and every minute
-### Removed
-### Deprecated
 ### Security
 - Changing the MQTT broker or port without entering a password now clears the saved password. It was kept before, so anyone on the network could point the device at their own broker and read the old broker's password from the login. The MQTT page says so under the password field
 - Fixed the Internet Gateway's WiFi password being shown in the logs, the TCP bridge, the Debug Log and the Unknown messages page when the Touchscreen's write of it was damaged on the bus. The password was masked only in an intact frame. It is now recognised as the bytes arrive, so it stays masked when any one byte of the frame is wrong, and is replaced with `2A` bytes before a damaged frame is captured
