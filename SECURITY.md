@@ -64,6 +64,17 @@ and documented, and are not vulnerabilities by themselves:
   stored or the configured network can't be reached.
 - **MQTT security is the broker's.** Anyone who can publish to the device's
   command topics can control it; use broker authentication and ACLs.
+- **MQTT and the web UI are not encrypted.** The MQTT username and password
+  are sent in cleartext on every connect, and the WiFi and MQTT passwords
+  typed into the web UI are posted over plain HTTP. Anyone able to capture
+  or redirect traffic on the network can read them, and can change MQTT
+  commands in transit. Give the device an MQTT login of its own, with a
+  password not used anywhere else.
+- **Passwords can be read from the device's flash.** The WiFi and MQTT
+  passwords are stored unencrypted, so anyone holding the device can read
+  them over USB. Before selling or giving it away, erase the flash with
+  `idf.py erase-flash` (or `esptool.py erase_flash`), which removes the
+  firmware too. If it is lost or stolen, change both passwords.
 - **The TCP bridge has no password.** It is off by default, and when on it
   gives full read and write access to the bus.
 - **The pool bus has no authentication.** Anything connected to the bus can

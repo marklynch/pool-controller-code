@@ -545,6 +545,20 @@ esp_err_t firmware_update_start_install(const char *tag)
     return ESP_OK;
 }
 
+bool firmware_update_lock(void)
+{
+    // Without the lock no install can run either, and an upload may be the way
+    // to recover
+    return !s_op_lock || xSemaphoreTake(s_op_lock, 0) == pdTRUE;
+}
+
+void firmware_update_unlock(void)
+{
+    if (s_op_lock) {
+        xSemaphoreGive(s_op_lock);
+    }
+}
+
 // ======================================================
 // Background check task
 // ======================================================

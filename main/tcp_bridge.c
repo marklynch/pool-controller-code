@@ -295,23 +295,23 @@ static void tcp_bridge_task(void *pvParameters)
                 s_config.led_flash_rx();
             }
 
+            uint8_t frame[BUS_MESSAGE_MAX_SIZE];
+            int frame_len;
+
             // Append to reassembly buffer
             if (!framing_add_bytes(&s_framing_buffer, uart_buf, len)) {
                 ESP_LOGW(TAG, "Reassembly buffer overflow (%d + %d > %d), clearing",
                          s_framing_buffer.len, len, BUS_MESSAGE_MAX_SIZE);
                 // Hand the unparseable buffer contents to the resync callback
                 // (for unknown_buffer capture) before discarding them.
+                framing_discard(&s_framing_buffer, frame, &frame_len);
                 if (s_config.on_resync) {
-                    s_config.on_resync(FRAMING_BUFFER_OVERFLOW,
-                                       s_framing_buffer.buffer, s_framing_buffer.len);
+                    s_config.on_resync(FRAMING_BUFFER_OVERFLOW, frame, frame_len);
                 }
-                framing_init(&s_framing_buffer);
                 framing_add_bytes(&s_framing_buffer, uart_buf, len);
             }
 
             // Extract and process all complete messages
-            uint8_t frame[BUS_MESSAGE_MAX_SIZE];
-            int frame_len;
             framing_result_t result;
             while ((result = framing_process_next(&s_framing_buffer, frame, &frame_len)) != FRAMING_NEED_MORE_DATA) {
                 if (result == FRAMING_FRAME_READY) {

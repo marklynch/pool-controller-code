@@ -95,7 +95,7 @@ Once on your network the device is accessible at **`http://poolcontrol-AABBCC.lo
 Home Assistant is the main interface to the device. Point it at your MQTT broker:
 
 1. Browse to **`http://poolcontrol-AABBCC.local/mqtt_config`**.
-2. Tick **Enable MQTT**, then fill in **Broker Host/IP** and **Port** (1883 unless you've changed it). **Username** and **Password** are optional — leave them empty if your broker doesn't require them.
+2. Tick **Enable MQTT**, then fill in **Broker Host/IP** and **Port** (1883 unless you've changed it). **Username** and **Password** are optional — leave them empty if your broker doesn't require them. An empty password keeps the saved one, unless you change the broker or port, which clears it.
 3. Save. The LED turns **green** once the broker connects.
 
 The device publishes Home Assistant MQTT discovery configs on every connect, so the entities appear by themselves — no YAML. You'll get the pool's temperatures, channels, lights, heaters, valves and chlorinator readings, plus buttons for reboot, firmware update and entity reset.

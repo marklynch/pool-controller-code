@@ -13,17 +13,76 @@ static const char *TAG = "BUS_FRAMING";
 // dedup in unknown_buffer_record (which keys on reason + len + raw bytes).
 #define FRAMING_HEADER_CAPTURE_LEN 10
 
-// Format up to `cap` bytes of `data` as a space-separated hex string into
-// `hex_str` (size `hex_str_size`). Does not append a truncation marker —
-// callers that care whether `len > cap` add their own suffix to the log line.
-static void framing_format_hex_dump(const uint8_t *data, int len, int cap, char *hex_str, size_t hex_str_size)
+// Bytes shown in a resync log line
+#define FRAMING_DUMP_MAX_BYTES 32
+#define FRAMING_DUMP_STR_SIZE  (FRAMING_DUMP_MAX_BYTES * FRAMING_HEX_CHARS_PER_BYTE + 1)
+
+// Format the first `len` bytes of `fb`, up to FRAMING_DUMP_MAX_BYTES, as
+// space-separated hex with secret bytes as "**". Does not append a truncation
+// marker - callers add their own suffix to the log line.
+static void framing_format_dump(const framing_buffer_t *fb, int len, char hex_str[FRAMING_DUMP_STR_SIZE])
 {
-    int hex_pos = 0;
-    int dump_len = MIN(len, cap);
-    for (int i = 0; i < dump_len && hex_pos < (int)hex_str_size - 3; i++) {
-        hex_pos += snprintf(&hex_str[hex_pos], hex_str_size - hex_pos, "%02X ", data[i]);
+    int dump_len = MIN(len, FRAMING_DUMP_MAX_BYTES);
+    hex_str[0] = '\0';
+    for (int i = 0; i < dump_len; i++) {
+        char *out = &hex_str[i * FRAMING_HEX_CHARS_PER_BYTE];
+        if (fb->secret[i]) {
+            strcpy(out, "** ");
+        } else {
+            snprintf(out, FRAMING_HEX_CHARS_PER_BYTE + 1, "%02X ", fb->buffer[i]);
+        }
     }
-    hex_str[hex_pos] = '\0';
+}
+
+// Copy the first `len` bytes of `fb` for diagnostics, secret bytes redacted
+static void framing_copy_redacted(const framing_buffer_t *fb, int len, uint8_t *out_frame, int *out_len)
+{
+    if (out_frame) {
+        for (int i = 0; i < len; i++) {
+            out_frame[i] = fb->secret[i] ? FRAMING_REDACTED_BYTE : fb->buffer[i];
+        }
+    }
+    if (out_len) {
+        *out_len = len;
+    }
+}
+
+// Remove the first `n` bytes of `fb`
+static void framing_drop(framing_buffer_t *fb, int n)
+{
+    fb->len -= n;
+    memmove(fb->buffer, &fb->buffer[n], fb->len * sizeof(fb->buffer[0]));
+    memmove(fb->secret, &fb->secret[n], fb->len * sizeof(fb->secret[0]));
+}
+
+// Track the byte stream and return whether `byte`, the next one received, is
+// part of a secret value (see FRAMING_SECRET_MATCH_LEN in framing.h)
+static bool framing_track_secret(framing_buffer_t *fb, uint8_t byte)
+{
+    uint8_t *recent = fb->recent;
+    bool secret = false;
+
+    // The secret runs until the next frame starts. The END byte alone doesn't
+    // stop it, as a damaged value byte can look like one.
+    if (fb->secret_left > 0) {
+        if (byte == FRAMING_START_BYTE && recent[FRAMING_SECRET_MATCH_LEN - 1] == FRAMING_END_BYTE) {
+            fb->secret_left = 0;
+        } else {
+            fb->secret_left--;
+            secret = byte != FRAMING_END_BYTE;
+        }
+    }
+
+    memmove(recent, &recent[1], FRAMING_SECRET_MATCH_LEN - 1);
+    recent[FRAMING_SECRET_MATCH_LEN - 1] = byte;
+
+    int matches = (recent[0] == FRAMING_CMD_REGISTER_WRITE) +
+                  (recent[3] == FRAMING_SECRET_REG_ID) +
+                  (recent[4] == FRAMING_SECRET_SLOT);
+    if (fb->secret_left == 0 && matches >= 2) {
+        fb->secret_left = FRAMING_SECRET_MAX_LEN;
+    }
+    return secret;
 }
 
 // Capture `capture_len` bytes from the front of `fb` into out_frame/out_len
@@ -33,14 +92,8 @@ static void framing_format_hex_dump(const uint8_t *data, int len, int cap, char 
 // BUS_MESSAGE_MAX_SIZE is small (256B).
 static void framing_resync_one_byte(framing_buffer_t *fb, uint8_t *out_frame, int *out_len, int capture_len)
 {
-    if (out_frame) {
-        memcpy(out_frame, fb->buffer, capture_len);
-    }
-    if (out_len) {
-        *out_len = capture_len;
-    }
-    memmove(fb->buffer, &fb->buffer[1], fb->len - 1);
-    fb->len--;
+    framing_copy_redacted(fb, capture_len, out_frame, out_len);
+    framing_drop(fb, 1);
 }
 
 static const char *const FRAMING_RESULT_NAMES[FRAMING_RESULT_COUNT] = {
@@ -156,8 +209,14 @@ int framing_build(uint16_t dst, uint8_t cmd, const uint8_t *payload, int n,
 void framing_init(framing_buffer_t *fb)
 {
     if (fb) {
-        fb->len = 0;
+        memset(fb, 0, sizeof(*fb));
     }
+}
+
+void framing_discard(framing_buffer_t *fb, uint8_t *out_frame, int *out_len)
+{
+    framing_copy_redacted(fb, fb->len, out_frame, out_len);
+    fb->len = 0;
 }
 
 bool framing_add_bytes(framing_buffer_t *fb, const uint8_t *data, int len)
@@ -168,8 +227,10 @@ bool framing_add_bytes(framing_buffer_t *fb, const uint8_t *data, int len)
     if (fb->len + len > BUS_MESSAGE_MAX_SIZE) {
         return false;
     }
-    memcpy(&fb->buffer[fb->len], data, len);
-    fb->len += len;
+    for (int i = 0; i < len; i++) {
+        fb->secret[fb->len] = framing_track_secret(fb, data[i]);
+        fb->buffer[fb->len++] = data[i];
+    }
     return true;
 }
 
@@ -197,18 +258,12 @@ framing_result_t framing_process_next(framing_buffer_t *fb, uint8_t *out_frame, 
 
     // No start byte found - discard everything
     if (start_idx == -1) {
-        char hex_str[100];
-        framing_format_hex_dump(fb->buffer, fb->len, 32, hex_str, sizeof(hex_str));
+        char hex_str[FRAMING_DUMP_STR_SIZE];
+        framing_format_dump(fb, fb->len, hex_str);
         ESP_LOGW(TAG, "No start byte in buffer, discarding %d bytes: %s%s",
-                 fb->len, hex_str, fb->len > 32 ? "..." : "");
+                 fb->len, hex_str, fb->len > FRAMING_DUMP_MAX_BYTES ? "..." : "");
         // Hand the discarded bytes back so the caller can capture them.
-        if (out_frame) {
-            memcpy(out_frame, fb->buffer, fb->len);
-        }
-        if (out_len) {
-            *out_len = fb->len;
-        }
-        fb->len = 0;
+        framing_discard(fb, out_frame, out_len);
         return FRAMING_NO_START_BYTE;
     }
 
@@ -217,12 +272,11 @@ framing_result_t framing_process_next(framing_buffer_t *fb, uint8_t *out_frame, 
     // resyncs and the no-start-at-all case) - log it so a multi-byte jump like
     // this is still visible somewhere.
     if (start_idx > 0) {
-        char hex_str[100];
-        framing_format_hex_dump(fb->buffer, start_idx, 32, hex_str, sizeof(hex_str));
+        char hex_str[FRAMING_DUMP_STR_SIZE];
+        framing_format_dump(fb, start_idx, hex_str);
         ESP_LOGW(TAG, "Discarding %d byte(s) before next start byte: %s%s",
-                 start_idx, hex_str, start_idx > 32 ? "..." : "");
-        memmove(fb->buffer, &fb->buffer[start_idx], fb->len - start_idx);
-        fb->len -= start_idx;
+                 start_idx, hex_str, start_idx > FRAMING_DUMP_MAX_BYTES ? "..." : "");
+        framing_drop(fb, start_idx);
     }
 
     // Check we have enough for header validation (10 bytes: 0..9)
@@ -238,10 +292,10 @@ framing_result_t framing_process_next(framing_buffer_t *fb, uint8_t *out_frame, 
         expected_hchk += fb->buffer[i];
     }
     if (fb->buffer[9] != expected_hchk) {
-        char hex_str[100];
-        framing_format_hex_dump(fb->buffer, fb->len, 32, hex_str, sizeof(hex_str));
+        char hex_str[FRAMING_DUMP_STR_SIZE];
+        framing_format_dump(fb, fb->len, hex_str);
         ESP_LOGW(TAG, "Invalid header checksum: calculated %02X, got %02X, data: %s%s, resyncing by 1 byte",
-                 expected_hchk, fb->buffer[9], hex_str, fb->len > 32 ? "..." : "");
+                 expected_hchk, fb->buffer[9], hex_str, fb->len > FRAMING_DUMP_MAX_BYTES ? "..." : "");
         framing_resync_one_byte(fb, out_frame, out_len, MIN(fb->len, FRAMING_HEADER_CAPTURE_LEN));
         return FRAMING_BAD_HEADER_CHECKSUM;
     }
@@ -315,11 +369,7 @@ framing_result_t framing_process_next(framing_buffer_t *fb, uint8_t *out_frame, 
     }
 
     // Remove processed message from buffer
-    int remaining = fb->len - msg_len;
-    if (remaining > 0) {
-        memmove(fb->buffer, &fb->buffer[msg_len], remaining);
-    }
-    fb->len = remaining;
+    framing_drop(fb, msg_len);
 
     return FRAMING_FRAME_READY;
 }

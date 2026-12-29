@@ -22,6 +22,7 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_app_desc.h"
+#include "esp_app_format.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "nvs_flash.h"
@@ -145,6 +146,10 @@ static void send_page_start(httpd_req_t *req, const char *title, web_page_t page
 {
     const char *ver = asset_version();
     httpd_resp_set_type(req, "text/html; charset=UTF-8");
+    // No framing: a click hijacked in a hidden frame would carry this device's
+    // own Origin, so web_origin's check would let its POST through
+    httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
+    httpd_resp_set_hdr(req, "Content-Security-Policy", "frame-ancestors 'none'");
     send_str(req,
         "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -1353,6 +1358,8 @@ static esp_err_t mqtt_config_get_handler(httpd_req_t *req)
     const char *username_val = username_esc ? username_esc : "";
     const char *pw_placeholder = strlen(config.password) > 0
         ? "Leave empty to keep current password" : "Leave empty if not required";
+    const char *pw_hint = strlen(config.password) > 0
+        ? "<p data-hint>Changing the broker or port clears the saved password, so enter it again.</p>" : "";
     static const char html_fields_fmt[] =
         "<div data-field>"
             "<label class='switch-row'><input type='checkbox' id='enabled' role='switch' name='enabled'%s> Enable MQTT</label>"
@@ -1372,15 +1379,16 @@ static esp_err_t mqtt_config_get_handler(httpd_req_t *req)
         "<div data-field>"
             "<label for='password'>Password <small>(optional)</small></label>"
             "<input type='password' id='password' name='password' placeholder='%s'>"
+            "%s"
         "</div>";
     int html_fields_len = snprintf(NULL, 0, html_fields_fmt,
         config.enabled ? " checked" : "",
-        broker_val, display_port, username_val, pw_placeholder);
+        broker_val, display_port, username_val, pw_placeholder, pw_hint);
     char *html_fields = (html_fields_len > 0) ? malloc((size_t)html_fields_len + 1) : NULL;
     if (html_fields) {
         snprintf(html_fields, (size_t)html_fields_len + 1, html_fields_fmt,
             config.enabled ? " checked" : "",
-            broker_val, display_port, username_val, pw_placeholder);
+            broker_val, display_port, username_val, pw_placeholder, pw_hint);
     }
     free(username_esc);
     free(broker_esc);
@@ -1419,34 +1427,42 @@ static esp_err_t mqtt_config_post_handler(httpd_req_t *req)
     if (config.port == 0) {
         config.port = MQTT_DEFAULT_PORT;
     }
+    const mqtt_config_t saved = config;
 
     cJSON *json = cJSON_Parse(content);
-    if (json) {
-        cJSON *enabled_item  = cJSON_GetObjectItem(json, "enabled");
-        cJSON *broker_item   = cJSON_GetObjectItem(json, "broker");
-        cJSON *port_item     = cJSON_GetObjectItem(json, "port");
-        cJSON *username_item = cJSON_GetObjectItem(json, "username");
-        cJSON *password_item = cJSON_GetObjectItem(json, "password");
-
-        if (cJSON_IsBool(enabled_item)) {
-            config.enabled = cJSON_IsTrue(enabled_item);
-        }
-        if (cJSON_IsString(broker_item) && broker_item->valuestring) {
-            strncpy(config.broker, broker_item->valuestring, sizeof(config.broker) - 1);
-        }
-        if (cJSON_IsNumber(port_item)) {
-            config.port = (uint16_t)port_item->valueint;
-        }
-        if (cJSON_IsString(username_item) && username_item->valuestring) {
-            strncpy(config.username, username_item->valuestring, sizeof(config.username) - 1);
-        }
-        // Only update password if a non-empty value was submitted; otherwise keep existing
-        if (cJSON_IsString(password_item) && password_item->valuestring &&
-            password_item->valuestring[0] != '\0') {
-            strncpy(config.password, password_item->valuestring, sizeof(config.password) - 1);
-        }
+    if (!cJSON_IsObject(json)) {
         cJSON_Delete(json);
+        send_json(req, "{\"success\":false,\"message\":\"Invalid request\"}");
+        return ESP_OK;
     }
+
+    cJSON *enabled_item  = cJSON_GetObjectItem(json, "enabled");
+    cJSON *broker_item   = cJSON_GetObjectItem(json, "broker");
+    cJSON *port_item     = cJSON_GetObjectItem(json, "port");
+    cJSON *username_item = cJSON_GetObjectItem(json, "username");
+    cJSON *password_item = cJSON_GetObjectItem(json, "password");
+
+    if (cJSON_IsBool(enabled_item)) {
+        config.enabled = cJSON_IsTrue(enabled_item);
+    }
+    if (cJSON_IsString(broker_item) && broker_item->valuestring) {
+        strncpy(config.broker, broker_item->valuestring, sizeof(config.broker) - 1);
+    }
+    if (cJSON_IsNumber(port_item)) {
+        config.port = (uint16_t)port_item->valueint;
+    }
+    if (cJSON_IsString(username_item) && username_item->valuestring) {
+        strncpy(config.username, username_item->valuestring, sizeof(config.username) - 1);
+    }
+    // An empty password keeps the saved one, but only for the same broker:
+    // sending it to a different one would disclose it.
+    if (cJSON_IsString(password_item) && password_item->valuestring &&
+        password_item->valuestring[0] != '\0') {
+        strncpy(config.password, password_item->valuestring, sizeof(config.password) - 1);
+    } else if (strcmp(config.broker, saved.broker) != 0 || config.port != saved.port) {
+        config.password[0] = '\0';
+    }
+    cJSON_Delete(json);
 
     ESP_LOGI(TAG, "Received MQTT config: enabled=%d, broker=%s, port=%d",
              config.enabled, config.broker, config.port);
@@ -1552,7 +1568,37 @@ static esp_err_t update_get_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
-static esp_err_t update_post_handler(httpd_req_t *req)
+// Every app image starts with these: the app description is the first thing in
+// its first segment
+#define FIRMWARE_APP_DESC_OFFSET (sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t))
+#define FIRMWARE_HEADER_LEN      (FIRMWARE_APP_DESC_OFFSET + sizeof(esp_app_desc_t))
+_Static_assert(FIRMWARE_HEADER_LEN <= HTTP_OTA_BUFFER_SIZE, "The firmware header must fit the upload buffer");
+
+// Check the first FIRMWARE_HEADER_LEN bytes of an upload. Returns NULL for an
+// app image for this chip, or what is wrong. This only catches the wrong file:
+// esp_ota_end() validates the whole image.
+static const char *firmware_header_error(const char *data)
+{
+    const esp_image_header_t *image = (const esp_image_header_t *)data;
+    const esp_app_desc_t *app = (const esp_app_desc_t *)(data + FIRMWARE_APP_DESC_OFFSET);
+
+    if (image->magic != ESP_IMAGE_HEADER_MAGIC) {
+        return "Not a firmware file";
+    }
+    if (image->chip_id != CONFIG_IDF_FIRMWARE_CHIP_ID) {
+        return "Firmware is for a different chip";
+    }
+    // The release's full image starts with the bootloader, which has none
+    if (app->magic_word != ESP_APP_DESC_MAGIC_WORD) {
+        return "Not an update image - use the release's update file, not the full one";
+    }
+    return NULL;
+}
+
+// Write the uploaded image to the other OTA slot and select it for the next
+// boot. The caller has checked the size and holds the update lock. On failure,
+// sends the error and returns ESP_FAIL, which closes the connection.
+static esp_err_t receive_firmware(httpd_req_t *req)
 {
     esp_ota_handle_t ota_handle = 0;
     const esp_partition_t *update_partition = NULL;
@@ -1580,43 +1626,37 @@ static esp_err_t update_post_handler(httpd_req_t *req)
     }
     ESP_LOGI(TAG, "Writing to partition: %s at offset 0x%lx", update_partition->label, update_partition->address);
 
-    // Start OTA update
-    esp_err_t err = esp_ota_begin(update_partition, OTA_SIZE_UNKNOWN, &ota_handle);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_ota_begin failed: %s", esp_err_to_name(err));
-        send_json(req, "{\"success\":false,\"message\":\"OTA begin failed\"}");
-        return ESP_FAIL;
-    }
-
-    // Read and write firmware data
+    // Read and write firmware data. ota_handle stays 0, which esp_ota_abort()
+    // ignores, until the header has been checked.
+    esp_err_t err;
     const size_t buf_size = HTTP_OTA_BUFFER_SIZE;
     char *buf = malloc(buf_size);
     if (buf == NULL) {
-        esp_ota_abort(ota_handle);
         send_json(req, "{\"success\":false,\"message\":\"Memory allocation failed\"}");
         return ESP_FAIL;
     }
 
     int remaining = req->content_len;
-    if (remaining <= 0 || remaining > OTA_MAX_FIRMWARE_SIZE) {
-        ESP_LOGE(TAG, "Invalid firmware size: %d (must be 1–%d bytes)", remaining, OTA_MAX_FIRMWARE_SIZE);
-        free(buf);
-        esp_ota_abort(ota_handle);
-        send_json(req, "{\"success\":false,\"message\":\"Invalid firmware size\"}");
-        return ESP_FAIL;
-    }
-
     int received = 0;
+    size_t buffered = 0;   // Bytes in buf not yet written
     ESP_LOGI(TAG, "Firmware size: %d bytes", remaining);
 
-    // Socket timeouts are retried, but only until the upload deadline, so a
-    // stalled client can't hold the (single) HTTP server task forever
+    // Socket timeouts are retried, but only until the upload deadline, which
+    // also stops a client that keeps sending slowly, so neither can hold the
+    // (single) HTTP server task forever
     const int64_t deadline_us = esp_timer_get_time() + (int64_t)OTA_UPLOAD_TIMEOUT_MS * 1000;
 
     while (remaining > 0) {
-        size_t recv_size = MIN(remaining, buf_size);
-        int recv_len = httpd_req_recv(req, buf, recv_size);
-        if (recv_len == HTTPD_SOCK_ERR_TIMEOUT && esp_timer_get_time() < deadline_us) {
+        if (esp_timer_get_time() >= deadline_us) {
+            ESP_LOGE(TAG, "Firmware upload timed out after %d/%d bytes", received, req->content_len);
+            free(buf);
+            esp_ota_abort(ota_handle);
+            send_json(req, "{\"success\":false,\"message\":\"Upload timed out\"}");
+            return ESP_FAIL;
+        }
+        size_t recv_size = MIN((size_t)remaining, buf_size - buffered);
+        int recv_len = httpd_req_recv(req, buf + buffered, recv_size);
+        if (recv_len == HTTPD_SOCK_ERR_TIMEOUT) {
             continue;
         }
         // 0 means the client closed the connection mid-upload
@@ -1629,7 +1669,35 @@ static esp_err_t update_post_handler(httpd_req_t *req)
             return ESP_FAIL;
         }
 
-        err = esp_ota_write(ota_handle, (const void *)buf, recv_len);
+        received += recv_len;
+        remaining -= recv_len;
+        buffered += recv_len;
+
+        // Check the header before esp_ota_begin(), which erases the slot
+        // holding the previous firmware
+        if (ota_handle == 0) {
+            if (buffered < FIRMWARE_HEADER_LEN) {
+                continue;
+            }
+            const char *problem = firmware_header_error(buf);
+            if (problem) {
+                ESP_LOGE(TAG, "Upload refused: %s", problem);
+                free(buf);
+                char resp[128];
+                snprintf(resp, sizeof(resp), "{\"success\":false,\"message\":\"%s\"}", problem);
+                send_json(req, resp);
+                return ESP_FAIL;
+            }
+            err = esp_ota_begin(update_partition, OTA_SIZE_UNKNOWN, &ota_handle);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "esp_ota_begin failed: %s", esp_err_to_name(err));
+                free(buf);
+                send_json(req, "{\"success\":false,\"message\":\"OTA begin failed\"}");
+                return ESP_FAIL;
+            }
+        }
+
+        err = esp_ota_write(ota_handle, buf, buffered);
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "esp_ota_write failed: %s", esp_err_to_name(err));
             free(buf);
@@ -1637,8 +1705,7 @@ static esp_err_t update_post_handler(httpd_req_t *req)
             send_json(req, "{\"success\":false,\"message\":\"OTA write failed\"}");
             return ESP_FAIL;
         }
-        received += recv_len;
-        remaining -= recv_len;
+        buffered = 0;
 
         // Log progress
         if (received % (100 * 1024) == 0 || remaining == 0) {
@@ -1671,7 +1738,32 @@ static esp_err_t update_post_handler(httpd_req_t *req)
     }
 
     ESP_LOGI(TAG, "OTA update successful!");
+    return ESP_OK;
+}
 
+static esp_err_t update_post_handler(httpd_req_t *req)
+{
+    // Checked before anything is erased: the other slot holds the previous
+    // firmware, which a bad request shouldn't cost
+    if (req->content_len < FIRMWARE_HEADER_LEN || req->content_len > OTA_MAX_FIRMWARE_SIZE) {
+        ESP_LOGE(TAG, "Invalid firmware size: %zu (must be %zu–%d bytes)",
+                 req->content_len, FIRMWARE_HEADER_LEN, OTA_MAX_FIRMWARE_SIZE);
+        send_json(req, "{\"success\":false,\"message\":\"Invalid firmware size\"}");
+        return ESP_FAIL;
+    }
+
+    if (!firmware_update_lock()) {
+        ESP_LOGW(TAG, "Upload refused: an update or release check is already running");
+        send_json(req, "{\"success\":false,\"message\":\"An update or release check is already running\"}");
+        return ESP_FAIL;
+    }
+    esp_err_t err = receive_firmware(req);
+    if (err != ESP_OK) {
+        firmware_update_unlock();
+        return err;
+    }
+
+    // Keep the lock until the restart, so nothing overwrites the new image
     send_json(req, "{\"success\":true,\"message\":\"Update installed\"}");
 
     // Restart after a delay

@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 ### Deprecated
 ### Security
+- Changing the MQTT broker or port without entering a password now clears the saved password. It was kept before, so anyone on the network could point the device at their own broker and read the old broker's password from the login. The MQTT page says so under the password field
+- Fixed the Internet Gateway's WiFi password being shown in the logs, the TCP bridge, the Debug Log and the Unknown messages page when the Touchscreen's write of it was damaged on the bus. The password was masked only in an intact frame. It is now recognised as the bytes arrive, so it stays masked when any one byte of the frame is wrong, and is replaced with `2A` bytes before a damaged frame is captured
+- The device's pages can no longer be shown inside a frame on another page. Another website could load one invisibly and line up a switch, such as **Enable TCP bridge**, under something the user clicks, getting past the cross-site check. This also stops the pages being embedded in a Home Assistant dashboard (the Webpage card); link to them instead
+- Fixed a small request body of deeply nested JSON to `/provision` or `/mqtt_config` being able to crash the device by overflowing the web server's stack. JSON nested more than 16 levels is now rejected. `/mqtt_config` also refuses a body that isn't a JSON object, instead of saving the settings unchanged and restarting
+- Fixed four problems with uploading a firmware file. A client that kept sending slowly could hold the web server past the 2-minute limit, for as long as it liked; the limit now applies to every upload. A request with an invalid size erased the previous firmware, which is kept for rolling back, before being refused. So did a file that isn't firmware, or is the release's `-full-` image; the start of the file is now checked before anything is erased. An upload could also write over a GitHub update in progress; it is now refused while an update or release check is running
 
 ## [2.5.0] - 2026-12-26
 ### Added
