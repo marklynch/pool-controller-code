@@ -353,6 +353,11 @@ static esp_err_t start_http_server(void)
     httpd_config.stack_size = HTTP_STACK_SIZE;
     httpd_config.uri_match_fn = httpd_uri_match_wildcard;
     httpd_config.lru_purge_enable = true;
+    // Free the sockets of browsers that vanished without closing them
+    httpd_config.keep_alive_enable = true;
+    httpd_config.keep_alive_idle = TCP_KEEPALIVE_IDLE_SEC;
+    httpd_config.keep_alive_interval = TCP_KEEPALIVE_INTERVAL_SEC;
+    httpd_config.keep_alive_count = TCP_KEEPALIVE_COUNT;
 
     esp_err_t err = httpd_start(&s_httpd_handle, &httpd_config);
     if (err == ESP_OK) {

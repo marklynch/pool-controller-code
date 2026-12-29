@@ -172,6 +172,7 @@
 #define WEB_LOG_TX_QUEUE_LEN           2       // Bus sends queued from the page while one is in progress
 #define WEB_LOG_MAX_CLIENTS            2       // Concurrent viewers; a new one evicts the oldest
 #define WEB_LOG_FLUSH_MS               100     // Sender batches lines for this long between frames
+#define WEB_LOG_STALL_MS               5000    // Disconnect a viewer whose socket has had no room for a frame for this long
 #define WEB_LOG_TASK_STACK             4096    // Sender task stack: bus_send_message's parse + hex-log buffers, plus the logging path
 #define WEB_LOG_TASK_PRIORITY          3       // Below the TCP bridge so logging never starves bus reads
 #define WEB_LOG_KEEPALIVE_MS           20000   // Page sends a keepalive this often to stay off httpd's LRU purge

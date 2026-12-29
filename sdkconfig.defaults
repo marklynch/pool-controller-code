@@ -25,6 +25,11 @@ CONFIG_HTTPD_WS_SUPPORT=y
 CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT=y
 CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
 
+# Sockets - the HTTP server can use 10 (7 connections + 3 internal). With the
+# default limit of 10, MQTT's socket kept it from ever reaching 7 connections,
+# where it starts closing old ones, so it refused new ones instead
+CONFIG_LWIP_MAX_SOCKETS=16
+
 # mDNS
 CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
 # We only advertise, never browse: drops the browser and cache code and the
