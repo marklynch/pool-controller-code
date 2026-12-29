@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - GitHub releases now take their notes from the version's section of this changelog, followed by the generated list of pull requests. A tag with no changelog section fails before anything is built
 ### Fixed
+- Fixed the web UI freezing for 10 seconds or more when a browser showing the Debug Log stopped receiving, for example on weak WiFi or when its computer went to sleep. Other pages stalled, and a log downloaded at that moment could say `unavailable (Timed out)` instead of the device summary. The device now holds log lines until the browser has room, marks any it has to drop, and disconnects a browser that stays stuck for 5 seconds; the page reconnects by itself
+- Fixed the web UI being able to refuse new connections while MQTT was connected, once 6 browser connections were open. The device's socket limit is raised from 10 to 16, and connections from browsers that disappeared without closing them are now dropped after about 45 seconds
 - Fixed the Heater 1 switch in Home Assistant, and the dashboard, showing a Connect Inbuilt heater as On for up to several minutes after a switch between Pool and Spa turned it off. The Touchscreen doesn't send the on/off register (`0xE6`) at that point, so the state now also follows the heater bit in its configuration broadcast (CMD `0x26`), sent within a second of the change and every minute
 ### Removed
 ### Deprecated

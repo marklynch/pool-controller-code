@@ -3,6 +3,7 @@
 #include "bus.h"
 #include "web_origin.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -10,6 +11,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/select.h>
 
 static const char *TAG = "WEB_LOG";
 
@@ -22,6 +24,11 @@ static size_t s_ring_head;   // Next write position
 static size_t s_ring_tail;   // Next read position
 static size_t s_ring_used;   // Bytes currently queued
 static SemaphoreHandle_t s_ring_mutex = NULL;
+
+// The batch being sent, copied out of the ring. A non-zero length means it is
+// still waiting for a viewer to have room (see send_frame_work).
+static char   s_frame[WEB_LOG_FRAME_MAX];
+static size_t s_frame_len;
 
 // Lines dropped since the last marker was queued. Atomic because the
 // lock-contention path increments it without holding s_ring_mutex.
@@ -55,6 +62,7 @@ static void ring_reset(void)
     s_ring_head = 0;
     s_ring_tail = 0;
     s_ring_used = 0;
+    s_frame_len = 0;
     atomic_store(&s_dropped, 0);
 }
 
@@ -66,7 +74,12 @@ static void ring_reset(void)
 // mirrored into an atomic for the log hook and the sender task.
 
 static httpd_handle_t s_server = NULL;
-static int s_clients[WEB_LOG_MAX_CLIENTS];
+typedef struct {
+    int     fd;
+    int64_t stalled_since_us;  // When its socket was first found full; 0 if it has room
+} log_client_t;
+
+static log_client_t s_clients[WEB_LOG_MAX_CLIENTS];
 static int s_num_clients = 0;
 static atomic_int s_client_count = 0;
 
@@ -86,10 +99,16 @@ static void remove_client_at(int i)
 static void prune_closed_clients(void)
 {
     for (int i = s_num_clients - 1; i >= 0; i--) {
-        if (httpd_ws_get_fd_info(s_server, s_clients[i]) != HTTPD_WS_CLIENT_WEBSOCKET) {
+        if (httpd_ws_get_fd_info(s_server, s_clients[i].fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
             remove_client_at(i);
         }
     }
+}
+
+static void close_client_at(int i)
+{
+    httpd_sess_trigger_close(s_server, s_clients[i].fd);
+    remove_client_at(i);
 }
 
 static void add_client(int fd)
@@ -97,7 +116,7 @@ static void add_client(int fd)
     prune_closed_clients();
 
     for (int i = 0; i < s_num_clients; i++) {
-        if (s_clients[i] == fd) {
+        if (s_clients[i].fd == fd) {
             return;
         }
     }
@@ -105,8 +124,7 @@ static void add_client(int fd)
     // At the cap, the newest viewer wins: a page left open on another device
     // shouldn't lock out the one the user is looking at now.
     if (s_num_clients >= WEB_LOG_MAX_CLIENTS) {
-        httpd_sess_trigger_close(s_server, s_clients[0]);
-        remove_client_at(0);
+        close_client_at(0);
     }
 
     // First viewer: start from an empty buffer rather than whatever was left
@@ -117,7 +135,7 @@ static void add_client(int fd)
         xSemaphoreGive(s_ring_mutex);
     }
 
-    s_clients[s_num_clients++] = fd;
+    s_clients[s_num_clients++] = (log_client_t){ .fd = fd };
     atomic_store(&s_client_count, s_num_clients);
     xTaskNotifyGive(s_sender_task);
 }
@@ -129,14 +147,59 @@ static void add_client(int fd)
 // send to the HTTP server task via httpd_queue_work so it can't interleave
 // with frames httpd writes itself (PONG/CLOSE). It waits for the work to
 // finish before reusing s_frame.
+//
+// A send to a viewer that has stopped reading (weak WiFi, a sleeping computer)
+// would block the HTTP server task, and so every other request, for the whole
+// send timeout. So a batch is only sent once every viewer has room for it;
+// until then new lines collect in the ring. A viewer that stays full for
+// WEB_LOG_STALL_MS is disconnected.
 
-static char   s_frame[WEB_LOG_FRAME_MAX];
-static size_t s_frame_len;
 static SemaphoreHandle_t s_send_done = NULL;
+
+// Whether a whole frame can be sent without blocking: lwIP reports a socket
+// writable only while more than TCP_SNDLOWAT (about 2.8 KB) of its send buffer
+// is free, which is more than WEB_LOG_FRAME_MAX.
+static bool socket_has_room(int fd)
+{
+    fd_set wfds;
+    FD_ZERO(&wfds);
+    FD_SET(fd, &wfds);
+    struct timeval no_wait = {0};
+    return select(fd + 1, NULL, &wfds, NULL, &no_wait) > 0;
+}
+
+// Returns true when every remaining viewer has room for a frame.
+static bool clients_have_room(void)
+{
+    bool all_have_room = true;
+    int64_t now_us = esp_timer_get_time();
+
+    for (int i = s_num_clients - 1; i >= 0; i--) {
+        log_client_t *c = &s_clients[i];
+        if (socket_has_room(c->fd)) {
+            c->stalled_since_us = 0;
+        } else if (c->stalled_since_us == 0) {
+            c->stalled_since_us = now_us;
+            all_have_room = false;
+        } else if (now_us - c->stalled_since_us < (int64_t)WEB_LOG_STALL_MS * 1000) {
+            all_have_room = false;
+        } else {
+            ESP_LOGW(TAG, "Log viewer stopped reading, disconnecting it");
+            close_client_at(i);
+        }
+    }
+    return all_have_room;
+}
 
 static void send_frame_work(void *arg)
 {
     (void)arg;
+    prune_closed_clients();
+    if (!clients_have_room()) {
+        xSemaphoreGive(s_send_done);  // s_frame is kept for the next try
+        return;
+    }
+
     httpd_ws_frame_t frame = {
         .final   = true,
         .type    = HTTPD_WS_TYPE_TEXT,
@@ -145,25 +208,13 @@ static void send_frame_work(void *arg)
     };
 
     for (int i = s_num_clients - 1; i >= 0; i--) {
-        int fd = s_clients[i];
-        if (httpd_ws_get_fd_info(s_server, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
-            remove_client_at(i);
-        } else if (httpd_ws_send_frame_async(s_server, fd, &frame) != ESP_OK) {
-            httpd_sess_trigger_close(s_server, fd);
-            remove_client_at(i);
+        if (httpd_ws_send_frame_async(s_server, s_clients[i].fd, &frame) != ESP_OK) {
+            close_client_at(i);
         }
     }
 
+    s_frame_len = 0;
     xSemaphoreGive(s_send_done);
-}
-
-static unsigned count_lines(const char *data, size_t len)
-{
-    unsigned n = 0;
-    for (size_t i = 0; i < len; i++) {
-        if (data[i] == '\n') n++;
-    }
-    return n;
 }
 
 // ======================================================
@@ -183,18 +234,21 @@ static void drain_ring_to_clients(void)
         if (xSemaphoreTake(s_ring_mutex, pdMS_TO_TICKS(MUTEX_TIMEOUT_MS)) != pdTRUE) {
             break;
         }
-        s_frame_len = ring_read(s_frame, sizeof(s_frame));
+        if (s_frame_len == 0) {
+            s_frame_len = ring_read(s_frame, sizeof(s_frame));
+        }
         xSemaphoreGive(s_ring_mutex);
 
         if (s_frame_len == 0) {
             break;
         }
         if (httpd_queue_work(s_server, send_frame_work, NULL) != ESP_OK) {
-            // Batch lost; account for it so the page shows the gap
-            atomic_fetch_add(&s_dropped, count_lines(s_frame, s_frame_len));
-            break;
+            break;  // s_frame is kept for the next flush
         }
         xSemaphoreTake(s_send_done, portMAX_DELAY);
+        if (s_frame_len > 0) {
+            break;  // A viewer has no room; try again next flush
+        }
     }
 }
 
