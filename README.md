@@ -212,7 +212,7 @@ Accuracy is only as good as the numbers entered. The pump's figures are exact, s
 
 ## Web Interface
 
-The device serves a small web UI and JSON API at `http://poolcontrol-AABBCC.local`:
+The device serves a small web UI and JSON API at `http://poolcontrol-AABBCC.local`. It answers to that name and to its IP address only; any other name, such as one from your router's DNS, is refused with a 403 as a protection against malicious websites.
 
 | Path | What it is |
 |------|------------|
