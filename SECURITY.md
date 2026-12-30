@@ -50,32 +50,40 @@ firmware is exposed to is in scope.
 The device is designed to sit on a trusted home network. These are known
 and documented, and are not vulnerabilities by themselves:
 
-- **No login on the web UI.** Anyone who can reach the device on the local
-  network can view its state, change its settings, control the pool and
-  install firmware. Requests from other websites are rejected (see
-  `main/web_origin.c`), so a page in a browser on the same network can't
-  act on the device.
+- **The dashboard and `/status` need no login.** Anyone who can reach the
+  device on the local network can view the pool's state. Settings, firmware
+  updates and the debug log need the device password. Requests from other
+  websites are rejected (see `main/web_origin.c`), so a page in a browser on
+  the same network can't act on the device.
+- **Until a device password is set, anyone on the network can set it.** This
+  applies to a device updated from a version without one; a new device gets
+  its password during WiFi setup. If someone else sets it first, erase the
+  saved settings over USB (see the README).
 - **Firmware images are not signed.** Updates from GitHub are downloaded
   over HTTPS with the certificate validated, but the image itself is not
   signature-checked unless Secure Boot is enabled. See
   [OTA_UPDATE.md](OTA_UPDATE.md).
 - **The rescue portal's WiFi password is the same on every device**
   (`poolsetup`). The portal only comes up when no WiFi credentials are
-  stored or the configured network can't be reached.
+  stored or the configured network can't be reached, and once a device
+  password is set, changing anything through it needs that.
 - **MQTT security is the broker's.** Anyone who can publish to the device's
   command topics can control it; use broker authentication and ACLs.
 - **MQTT and the web UI are not encrypted.** The MQTT username and password
-  are sent in cleartext on every connect, and the WiFi and MQTT passwords
-  typed into the web UI are posted over plain HTTP. Anyone able to capture
+  are sent in cleartext on every connect. The WiFi, MQTT and device
+  passwords typed into the web UI, and the cookie that keeps a browser
+  logged in, are sent over plain HTTP. Anyone able to capture
   or redirect traffic on the network can read them, and can change MQTT
   commands in transit. Give the device an MQTT login of its own, with a
   password not used anywhere else.
 - **Passwords can be read from the device's flash.** The WiFi and MQTT
   passwords are stored unencrypted, so anyone holding the device can read
-  them over USB. Before selling or giving it away, erase the flash with
+  them over USB. The device password is stored only as a salted hash, but
+  can be cleared. Before selling or giving it away, erase the flash with
   `idf.py erase-flash` (or `esptool.py erase_flash`), which removes the
   firmware too. If it is lost or stolen, change both passwords.
-- **The TCP bridge has no password.** It is off by default, and when on it
+- **The TCP bridge has no password.** It is off by default, turning it on
+  needs the device password, and when on it
   gives full read and write access to the bus.
 - **The pool bus has no authentication.** Anything connected to the bus can
   send commands; this is how the Connect 10 system works.

@@ -26,6 +26,10 @@ esp_err_t web_log_init(void);
 /** Register the /ws/log WebSocket endpoint on the given server. */
 esp_err_t web_log_register(httpd_handle_t server);
 
+/** Disconnect every viewer, when their login has ended. Call only from the
+ *  HTTP server task. */
+void web_log_disconnect_all(void);
+
 /** True while at least one log viewer is connected. Cheap; safe from any task. */
 bool web_log_active(void);
 

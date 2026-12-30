@@ -13,6 +13,7 @@ idf_component_register(
         "web_handlers.c"
         "web_log.c"
         "web_origin.c"
+        "web_auth.c"
         "tcp_bridge.c"
         "framing.c"
         "lighting_colors.c"
@@ -46,6 +47,7 @@ idf_component_register(
         "static/firmware.js"
         "static/unknown_msgs.js"
         "static/log.js"
+        "static/login.js"
     EMBED_FILES
         "static/favicon.png"
     REQUIRES

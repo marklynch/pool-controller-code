@@ -8,7 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- Added a device password for the web UI. The settings, firmware update, unknown messages and debug log pages, and every request that changes something, now need a login; the dashboard, `/status` and Home Assistant don't. A new device asks for a password during WiFi setup. **After updating an existing device, open its dashboard and set one**: until then its settings pages can't be used, and anyone on your network could set it first. A login lasts 30 days in each browser and survives restarts; change the password or sign out on the Device page. Repeated wrong passwords are refused for a time. A forgotten password is cleared by erasing the saved settings over USB (see the README) (#52)
 ### Changed
+- Scripts that change settings, upload firmware, or read `/unknown_msgs` or `/ws/log` must log in first: `POST /login` with `{"password":"..."}`, then send the cookie it returns. See the README for an example
 ### Fixed
 ### Removed
 ### Deprecated

@@ -2,6 +2,7 @@
 #include "config.h"
 #include "bus.h"
 #include "web_origin.h"
+#include "web_auth.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -109,6 +110,14 @@ static void close_client_at(int i)
 {
     httpd_sess_trigger_close(s_server, s_clients[i].fd);
     remove_client_at(i);
+}
+
+void web_log_disconnect_all(void)
+{
+    prune_closed_clients();
+    while (s_num_clients > 0) {
+        close_client_at(0);
+    }
 }
 
 static void add_client(int fd)
@@ -290,10 +299,11 @@ static void web_log_sender_task(void *arg)
 
 // Before the 101 response: WebSockets are exempt from the same-origin policy,
 // so without this any web page open on the LAN could read the log and write
-// to the bus. Failing refuses the handshake and closes the session.
+// to the bus. It needs a login, like the page. Failing refuses the handshake
+// and closes the session.
 static esp_err_t ws_log_pre_handshake(httpd_req_t *req)
 {
-    return web_origin_request_allowed(req) ? ESP_OK : ESP_FAIL;
+    return web_origin_request_allowed(req) && web_auth_request_logged_in(req) ? ESP_OK : ESP_FAIL;
 }
 
 // After the 101 response: register this socket as a viewer

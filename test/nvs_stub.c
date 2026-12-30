@@ -15,7 +15,7 @@
 
 #define MAX_ENTRIES 16
 #define MAX_NAME    32
-#define MAX_BLOB    16
+#define MAX_BLOB    64
 
 typedef struct {
     char ns[MAX_NAME];
@@ -106,7 +106,7 @@ esp_err_t nvs_set_u16(nvs_handle_t handle, const char *key, uint16_t value)
 esp_err_t nvs_get_blob(nvs_handle_t handle, const char *key, void *out_value, size_t *length)
 {
     entry_t *e = find(handle, key, false);
-    if (!e) return ESP_FAIL;
+    if (!e) return ESP_ERR_NVS_NOT_FOUND;
     if (*length < e->blob_len) {
         *length = e->blob_len;
         return ESP_FAIL;

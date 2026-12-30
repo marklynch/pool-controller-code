@@ -166,6 +166,8 @@
         } else {
           showAlert(status, 'Error: ' + resp.message, 'danger');
         }
+      } else if (xhr.status === 401) {
+        goLogin();
       } else {
         showAlert(status, 'Upload failed (HTTP ' + xhr.status + ')', 'danger');
       }

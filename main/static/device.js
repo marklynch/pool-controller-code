@@ -1,5 +1,5 @@
 // Device page (/device): message, resync and memory figures from /status,
-// and the Danger zone buttons.
+// and the sign-out and Danger zone buttons.
 
 (function () {
   fetchJson('/status')
@@ -29,6 +29,14 @@
     .catch(() => {
       ['msgs', 'resyncs', 'mem'].forEach(id => $(id).textContent = 'Unavailable');
     });
+
+  function signOut(url) {
+    fetchJson(url, { method: 'POST' })
+      .then(() => { location.href = '/'; })
+      .catch(e => showAlert($('signOutStatus'), 'Error: ' + e.message, 'danger'));
+  }
+  $('signOutBtn').addEventListener('click', () => signOut('/logout'));
+  $('signOutAllBtn').addEventListener('click', () => signOut('/logout?all=1'));
 
   const s = $('dangerStatus');
   $('rebootBtn').addEventListener('click', function () {

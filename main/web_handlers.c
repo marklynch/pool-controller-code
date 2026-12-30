@@ -14,6 +14,7 @@
 #include "usage_report.h"
 #include "web_log.h"
 #include "web_origin.h"
+#include "web_auth.h"
 #include "tcp_bridge.h"
 #include "system_clock.h"
 #include "esp_wifi.h"
@@ -85,6 +86,51 @@ static esp_err_t send_json(httpd_req_t *req, const char *json)
     return httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
 }
 
+// Sends {"success":false,"message":...} with an HTTP error status. `message`
+// is not escaped, so pass only fixed strings. Follow it with
+// `return finish_refused(req)`.
+static void send_json_error(httpd_req_t *req, const char *status, const char *message)
+{
+    char json[160];
+    snprintf(json, sizeof(json), "{\"success\":false,\"message\":\"%s\"}", message);
+    httpd_resp_set_status(req, status);
+    send_json(req, json);
+}
+
+// What a handler returns after refusing a request without reading its body.
+// ESP_OK makes the server read and discard the body first; closing with it
+// unread can reset the connection before the browser has seen the reply. A
+// large one (a firmware upload) isn't worth reading, so that does close.
+static esp_err_t finish_refused(httpd_req_t *req)
+{
+    return req->content_len <= HTTP_DISCARD_BODY_MAX ? ESP_OK : ESP_FAIL;
+}
+
+// Reads a whole JSON request body, which may arrive in several pieces.
+// Returns the parsed object (release with cJSON_Delete), or NULL if the body
+// is missing, doesn't fit `buf`, or isn't a JSON object.
+static cJSON *recv_json(httpd_req_t *req, char *buf, size_t size)
+{
+    if (req->content_len == 0 || req->content_len >= size) {
+        return NULL;
+    }
+    size_t got = 0;
+    while (got < req->content_len) {
+        int ret = httpd_req_recv(req, buf + got, req->content_len - got);
+        if (ret <= 0) {
+            return NULL;
+        }
+        got += (size_t)ret;
+    }
+    buf[got] = '\0';
+    cJSON *json = cJSON_Parse(buf);
+    if (json && !cJSON_IsObject(json)) {
+        cJSON_Delete(json);
+        return NULL;
+    }
+    return json;
+}
+
 // ======================================================
 // Common HTML Page Parts (shell, navigation, footer)
 // ======================================================
@@ -141,7 +187,8 @@ static const char *asset_version(void)
 }
 
 // Streams the document head, top bar, sidebar and the opening <main>. `title`
-// is inserted unescaped, so pass only fixed strings.
+// is inserted unescaped, so pass only fixed strings. A page without a sidebar
+// entry passes PAGE_COUNT.
 static void send_page_start(httpd_req_t *req, const char *title, web_page_t page)
 {
     const char *ver = asset_version();
@@ -307,6 +354,11 @@ static void send_wifi_chip(httpd_req_t *req, const conn_status_t *conn, const ch
     send_str(req, href ? "</a>" : "</span>");
 }
 
+static const char NO_PASSWORD_NOTE[] =
+    "<div role='alert' data-variant='warning' class='mb-4'>"
+    "<a href='/password'>Set a device password</a> to protect this device. Its settings, firmware "
+    "updates and debug log can't be used until you do.</div>";
+
 static const char DASHBOARD_PAGE_HEAD[] =
     "<div class='page-head'>"
     "<h1>Pool <span id='mode'></span></h1>"
@@ -329,6 +381,7 @@ static esp_err_t home_get_handler(httpd_req_t *req)
     format_uptime(uptime, sizeof(uptime));
 
     send_page_start(req, "Dashboard", PAGE_HOME);
+    send_str(req, web_auth_password_set() ? NULL : NO_PASSWORD_NOTE);
     send_str(req, DASHBOARD_PAGE_HEAD);
 
     // Connection chips, rendered here since /status doesn't carry them
@@ -385,6 +438,15 @@ static const char DEVICE_PAGE_BRIDGE[] =
 
 static const char DEVICE_PAGE_TAIL[] =
     "</section>"
+    "<section class='card'><h2><i class='i i-lock' aria-hidden='true'></i>Device password</h2>"
+    "<div class='action-row'><span>Changing it signs out every browser.</span>"
+    "<a href='/password' class='button outline'>Change password</a></div>"
+    "<div class='action-row'><span>Sign out of this browser.</span>"
+    "<button type='button' id='signOutBtn' class='outline'>Sign out</button></div>"
+    "<div class='action-row'><span>Sign out of every browser, including this one.</span>"
+    "<button type='button' id='signOutAllBtn' class='outline'>Sign out everywhere</button></div>"
+    "<div id='signOutStatus' role='alert' hidden class='mt-2'></div>"
+    "</section>"
     "<section class='card danger'><h2><i class='i i-alert' aria-hidden='true'></i>Danger zone</h2>"
     "<div class='action-row'><span>Restart the device without changing the firmware.</span>"
     "<button type='button' id='rebootBtn' class='outline' data-variant='danger'>Restart</button></div>"
@@ -398,7 +460,7 @@ static const char DEVICE_PAGE_TAIL[] =
 static const char TCP_BRIDGE_DESC[] =
     "<p>Raw access to the pool bus on TCP port " STR(TCP_BRIDGE_PORT) ", for <code>nc</code> and "
     "scripts. It streams the full device log and sends any hex frame typed into it to the bus. "
-    "It has no password, so anyone on your network can use it while it is on: leave it off unless "
+    "The device password doesn't protect it, so anyone on your network can use it while it is on: leave it off unless "
     "you need it. The <a href='/log_view'>Debug log</a> page does the same in the browser.</p>";
 
 static const char USAGE_REPORT_DESC[] =
@@ -482,6 +544,21 @@ static esp_err_t device_get_handler(httpd_req_t *req)
 // WiFi Config Page Handler
 // ======================================================
 
+// Choosing a device password: on the WiFi page during first setup, and on the
+// password page. newPassword() in app.js reads and checks the two fields.
+#define NEW_PASSWORD_FIELDS \
+    "<div data-field>" \
+        "<label for='newPassword'>New device password</label>" \
+        "<input type='password' id='newPassword' autocomplete='new-password' " \
+        "minlength='" STR(WEB_AUTH_PASSWORD_MIN) "' maxlength='" STR(WEB_AUTH_PASSWORD_MAX) "' required>" \
+        "<small class='muted'>At least " STR(WEB_AUTH_PASSWORD_MIN) " characters</small>" \
+    "</div>" \
+    "<div data-field>" \
+        "<label for='newPassword2'>Repeat the new device password</label>" \
+        "<input type='password' id='newPassword2' autocomplete='new-password' " \
+        "maxlength='" STR(WEB_AUTH_PASSWORD_MAX) "' required>" \
+    "</div>"
+
 // HTML page for WiFi provisioning
 static const char WIFI_PAGE_HEAD[] =
     "<div class='page-head'><h1>WiFi</h1></div>"
@@ -505,7 +582,15 @@ static const char WIFI_PAGE_FORM[] =
     "<div data-field>"
         "<label for='password'>Password</label>"
         "<input type='password' id='password' name='password' placeholder='Network password' maxlength='64' required>"
-    "</div>"
+    "</div>";
+
+// Follows WIFI_PAGE_FORM until there is a device password
+static const char WIFI_PAGE_DEVICE_PASSWORD[] =
+    "<hr><p>Choose a password for this device. You will need it to change the device's settings, "
+    "so keep it safe.</p>"
+    NEW_PASSWORD_FIELDS;
+
+static const char WIFI_PAGE_FORM_END[] =
     "<div class='toolbar'>"
     "<button type='submit'>Connect</button>"
     "<button type='button' id='retryScan' class='outline' hidden>Scan again</button>"
@@ -526,6 +611,8 @@ static esp_err_t wifi_get_handler(httpd_req_t *req)
     send_str(req, wifi_get_mdns_hostname());   // generated name: no escaping needed
     send_str(req, "'>");
     send_str(req, WIFI_PAGE_FORM);
+    send_str(req, web_auth_password_set() ? NULL : WIFI_PAGE_DEVICE_PASSWORD);
+    send_str(req, WIFI_PAGE_FORM_END);
     send_page_script(req, "wifi", " data-scan-poll-ms='" STR(WIFI_SCAN_POLL_MS) "'"
                                   " data-rssi-weak-dbm='" STR(WIFI_RSSI_WEAK_DBM) "'");
     send_page_end(req);
@@ -713,32 +800,44 @@ static esp_err_t scan_get_handler(httpd_req_t *req)
 static esp_err_t provision_post_handler(httpd_req_t *req)
 {
     char content[HTTP_PROVISION_BUFFER_SIZE];
-    int ret = httpd_req_recv(req, content, sizeof(content) - 1);
-    if (ret <= 0) {
+    cJSON *json = recv_json(req, content, sizeof(content));
+    if (!json) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid request");
         return ESP_FAIL;
     }
-    content[ret] = '\0';
 
     char ssid[33] = {0};
     char password[65] = {0};  // Up to a 64-hex-digit raw WPA2 key
+    char device_password[WEB_AUTH_PASSWORD_MAX + 2] = {0};  // One over the limit, so a longer one is refused, not cut short
 
-    cJSON *json = cJSON_Parse(content);
-    if (json) {
-        cJSON *ssid_item = cJSON_GetObjectItem(json, "ssid");
-        cJSON *pass_item = cJSON_GetObjectItem(json, "password");
-        if (cJSON_IsString(ssid_item) && ssid_item->valuestring) {
-            strncpy(ssid, ssid_item->valuestring, sizeof(ssid) - 1);
-        }
-        if (cJSON_IsString(pass_item) && pass_item->valuestring) {
-            strncpy(password, pass_item->valuestring, sizeof(password) - 1);
-        }
-        cJSON_Delete(json);
+    cJSON *ssid_item = cJSON_GetObjectItem(json, "ssid");
+    cJSON *pass_item = cJSON_GetObjectItem(json, "password");
+    cJSON *device_item = cJSON_GetObjectItem(json, "device_password");
+    if (cJSON_IsString(ssid_item)) {
+        strncpy(ssid, ssid_item->valuestring, sizeof(ssid) - 1);
     }
+    if (cJSON_IsString(pass_item)) {
+        strncpy(password, pass_item->valuestring, sizeof(password) - 1);
+    }
+    if (cJSON_IsString(device_item)) {
+        strncpy(device_password, device_item->valuestring, sizeof(device_password) - 1);
+    }
+    cJSON_Delete(json);
 
     if (strlen(ssid) == 0) {
         send_json(req, "{\"success\":false,\"message\":\"Invalid SSID\"}");
         return ESP_OK;
+    }
+
+    // First setup: no joining a network without a device password. Once there
+    // is one, only /password changes it.
+    const bool first_setup = !web_auth_password_set();
+    if (first_setup) {
+        const char *error = web_auth_password_error(device_password);
+        if (error) {
+            send_json_error(req, "400 Bad Request", error);
+            return ESP_OK;
+        }
     }
 
     ESP_LOGI(TAG, "Received WiFi credentials: SSID=%s", ssid);
@@ -748,6 +847,11 @@ static esp_err_t provision_post_handler(httpd_req_t *req)
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to save credentials to NVS: %s", esp_err_to_name(err));
         send_json(req, "{\"success\":false,\"message\":\"Failed to save credentials\"}");
+        return ESP_OK;
+    }
+
+    if (first_setup && web_auth_set_password(device_password) != ESP_OK) {
+        send_json(req, "{\"success\":false,\"message\":\"Failed to save the device password\"}");
         return ESP_OK;
     }
 
@@ -761,6 +865,156 @@ static esp_err_t provision_post_handler(httpd_req_t *req)
     esp_restart();
 
     return ESP_OK;
+}
+
+// ======================================================
+// Login and Device Password Handlers
+// ======================================================
+
+// Links login.js. data-next is where to go afterwards when the address has no
+// ?next=: a captive-portal popup opens this page under any address, and is
+// there to set up the WiFi.
+static void send_login_script(httpd_req_t *req)
+{
+    send_page_script(req, "login", wifi_is_provisioning_active() ? " data-next='/wifi'"
+                                                                 : " data-next='/'");
+}
+
+// Set, or once there is one, change the device password
+static esp_err_t password_get_handler(httpd_req_t *req)
+{
+    const bool change = web_auth_password_set();
+    send_page_start(req, "Device password", PAGE_COUNT);
+    send_str(req, change
+        ? "<div class='page-head'><h1>Change the device password</h1></div>"
+          "<p class='lead'>This signs out every other browser.</p>"
+        : "<div class='page-head'><h1>Set a device password</h1></div>"
+          "<p class='lead'>It protects this device's settings, firmware updates and debug log. "
+          "The dashboard and Home Assistant work without it.</p>");
+    send_str(req, "<form id='passwordForm' class='card narrow'>");
+    if (change) {
+        send_str(req,
+            "<div data-field><label for='current'>Current password</label>"
+            "<input type='password' id='current' autocomplete='current-password' required></div>");
+    }
+    send_str(req, NEW_PASSWORD_FIELDS
+        "<div class='toolbar'><button type='submit'>Save password</button></div>"
+        "<p class='muted'>Keep it safe: a forgotten password can only be cleared over USB, along "
+        "with every other setting.</p>"
+        "<div id='status' role='alert' hidden></div></form>");
+    send_login_script(req);
+    send_page_end(req);
+    return ESP_OK;
+}
+
+static esp_err_t login_get_handler(httpd_req_t *req)
+{
+    if (!web_auth_password_set()) {
+        return password_get_handler(req);
+    }
+    send_page_start(req, "Log in", PAGE_COUNT);
+    send_str(req,
+        "<div class='page-head'><h1>Log in</h1></div>"
+        "<form id='loginForm' class='card narrow'>"
+        "<div data-field><label for='password'>Device password</label>"
+        "<input type='password' id='password' autocomplete='current-password' autofocus required></div>"
+        "<div class='toolbar'><button type='submit'>Log in</button></div>"
+        "<p class='muted'><a href='" WEB_AUTH_README_URL "' target='_blank'>Forgotten the password?</a></p>"
+        "<div id='status' role='alert' hidden></div></form>");
+    send_login_script(req);
+    send_page_end(req);
+    return ESP_OK;
+}
+
+// Checks a password from a request, answering the request if it isn't right.
+static bool check_password_or_refuse(httpd_req_t *req, const char *password)
+{
+    web_auth_result_t result = web_auth_check_password(password);
+    if (result == WEB_AUTH_OK) {
+        return true;
+    }
+    if (result == WEB_AUTH_LOCKED) {
+        char seconds[12], message[80];
+        snprintf(seconds, sizeof(seconds), "%" PRIu32, web_auth_lockout_seconds());
+        snprintf(message, sizeof(message), "Too many wrong passwords. Try again in %s s", seconds);
+        httpd_resp_set_hdr(req, "Retry-After", seconds);
+        send_json_error(req, "429 Too Many Requests", message);
+    } else {
+        send_json_error(req, "401 Unauthorized", "Wrong password");
+    }
+    return false;
+}
+
+// Answers success, with the session cookie that logs this browser in
+static esp_err_t send_logged_in(httpd_req_t *req)
+{
+    char cookie[WEB_AUTH_COOKIE_MAX];
+    web_auth_login_cookie(cookie, sizeof(cookie));
+    httpd_resp_set_hdr(req, "Set-Cookie", cookie);
+    return send_json(req, "{\"success\":true}");
+}
+
+// POST /login {"password"}
+static esp_err_t login_post_handler(httpd_req_t *req)
+{
+    char content[HTTP_LOGIN_BUFFER_SIZE];
+    cJSON *json = recv_json(req, content, sizeof(content));
+    if (!json) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid request");
+        return ESP_FAIL;
+    }
+    const char *password = cJSON_GetStringValue(cJSON_GetObjectItem(json, "password"));
+    if (check_password_or_refuse(req, password ? password : "")) {
+        send_logged_in(req);
+    }
+    cJSON_Delete(json);
+    return ESP_OK;
+}
+
+// POST /password {"new", "current"}: "current" only once a password is set.
+// Signs out every other browser.
+static esp_err_t password_post_handler(httpd_req_t *req)
+{
+    char content[HTTP_LOGIN_BUFFER_SIZE];
+    cJSON *json = recv_json(req, content, sizeof(content));
+    if (!json) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid request");
+        return ESP_FAIL;
+    }
+    const char *new_password = cJSON_GetStringValue(cJSON_GetObjectItem(json, "new"));
+    const char *current = cJSON_GetStringValue(cJSON_GetObjectItem(json, "current"));
+
+    const char *error = web_auth_password_error(new_password);
+    if (error) {
+        send_json_error(req, "400 Bad Request", error);
+    } else if (!web_auth_password_set() || check_password_or_refuse(req, current ? current : "")) {
+        if (web_auth_set_password(new_password) == ESP_OK) {
+            web_log_disconnect_all();
+            send_logged_in(req);
+        } else {
+            send_json_error(req, "500 Internal Server Error", "Failed to save the password");
+        }
+    }
+    cJSON_Delete(json);
+    return ESP_OK;
+}
+
+// POST /logout signs this browser out; /logout?all=1 every browser.
+static esp_err_t logout_post_handler(httpd_req_t *req)
+{
+    char query[16], val[4];
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+        httpd_query_key_value(query, "all", val, sizeof(val)) == ESP_OK && strcmp(val, "1") == 0) {
+        if (web_auth_sign_out_all() != ESP_OK) {
+            send_json_error(req, "500 Internal Server Error", "Failed to sign out");
+            return ESP_OK;
+        }
+        web_log_disconnect_all();
+    }
+    char cookie[WEB_AUTH_COOKIE_MAX];
+    web_auth_logout_cookie(cookie, sizeof(cookie));
+    httpd_resp_set_hdr(req, "Set-Cookie", cookie);
+    return send_json(req, "{\"success\":true}");
 }
 
 // ======================================================
@@ -2172,7 +2426,8 @@ extern const char _binary_app_js_start[];
 // Each page's own script, main/static/<name>.js, linked by send_page_script.
 // A new one is added here and to EMBED_TXTFILES in main/CMakeLists.txt.
 #define PAGE_SCRIPTS(X) \
-    X(dashboard) X(device) X(wifi) X(status) X(mqtt) X(firmware) X(unknown_msgs) X(log)
+    X(dashboard) X(device) X(wifi) X(status) X(mqtt) X(firmware) X(unknown_msgs) X(log) \
+    X(login)
 #define DECLARE_PAGE_SCRIPT(name) extern const char _binary_##name##_js_start[];
 PAGE_SCRIPTS(DECLARE_PAGE_SCRIPT)
 
@@ -2273,14 +2528,18 @@ static esp_err_t robots_txt_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// Defined with the routes below
+static bool access_allowed(httpd_req_t *req, route_access_t access);
+
 // Custom 404 error handler
-// In provisioning mode: serves the WiFi config page for captive portal detection
+// In provisioning mode: serves the WiFi config page, or the login page before
+// it, for captive portal detection
 // Otherwise: returns a standard 404
 static esp_err_t http_404_error_handler(httpd_req_t *req, httpd_err_code_t err)
 {
     if (wifi_is_provisioning_active()) {
         ESP_LOGI(TAG, "Captive portal: redirecting %s to WiFi config", req->uri);
-        return wifi_get_handler(req);
+        return access_allowed(req, ACCESS_SETUP) ? wifi_get_handler(req) : login_get_handler(req);
     }
 
     ESP_LOGI(TAG, "404: %s", req->uri);
@@ -2292,15 +2551,8 @@ static esp_err_t http_404_error_handler(httpd_req_t *req, httpd_err_code_t err)
 // Routes
 // ======================================================
 // Every endpoint except the /ws/log WebSocket (web_log.c) is a row here,
-// registered through route_guard.
-
-// What a route exposes. Status and settings routes get the same checks for
-// now; a login will be required for settings only (#52).
-typedef enum {
-    ACCESS_ASSET,       // Fixed content, the same on every device: no checks
-    ACCESS_STATUS,      // Read-only pool and device state
-    ACCESS_SETTINGS,    // Shows or changes settings, or is only used by a page that does
-} route_access_t;
+// registered through route_guard. Its access level (web_auth.h) decides who
+// may use it.
 
 typedef struct {
     const char *uri;
@@ -2313,9 +2565,14 @@ static const route_t ROUTES[] = {
     { "/",                   HTTP_GET,  ACCESS_STATUS,   home_get_handler },
     { "/status",             HTTP_GET,  ACCESS_STATUS,   status_get_handler },
     { "/status_view",        HTTP_GET,  ACCESS_STATUS,   status_view_get_handler },
-    { "/wifi",               HTTP_GET,  ACCESS_SETTINGS, wifi_get_handler },
-    { "/scan",               HTTP_GET,  ACCESS_SETTINGS, scan_get_handler },
-    { "/provision",          HTTP_POST, ACCESS_SETTINGS, provision_post_handler },
+    { "/login",              HTTP_GET,  ACCESS_LOGIN,    login_get_handler },
+    { "/login",              HTTP_POST, ACCESS_LOGIN,    login_post_handler },
+    { "/logout",             HTTP_POST, ACCESS_SETTINGS, logout_post_handler },
+    { "/password",           HTTP_GET,  ACCESS_PASSWORD, password_get_handler },
+    { "/password",           HTTP_POST, ACCESS_PASSWORD, password_post_handler },
+    { "/wifi",               HTTP_GET,  ACCESS_SETUP,    wifi_get_handler },
+    { "/scan",               HTTP_GET,  ACCESS_SETUP,    scan_get_handler },
+    { "/provision",          HTTP_POST, ACCESS_SETUP,    provision_post_handler },
     { "/mqtt_config",        HTTP_GET,  ACCESS_SETTINGS, mqtt_config_get_handler },
     { "/mqtt_config",        HTTP_POST, ACCESS_SETTINGS, mqtt_config_post_handler },
     { "/device",             HTTP_GET,  ACCESS_SETTINGS, device_get_handler },
@@ -2337,8 +2594,37 @@ static const route_t ROUTES[] = {
     { "/robots.txt",         HTTP_GET,  ACCESS_ASSET,    robots_txt_handler },
 };
 
+static bool access_allowed(httpd_req_t *req, route_access_t access)
+{
+    return web_auth_access_allowed(access, web_auth_password_set(),
+                                   web_auth_request_logged_in(req),
+                                   wifi_is_provisioning_active());
+}
+
+// Answers a request that needs a login: a page being opened goes to the login
+// page (which offers to set a password if there is none) and back afterwards;
+// anything else, such as a page's own request or a script, gets a 401.
+static esp_err_t refuse_not_logged_in(httpd_req_t *req, const route_t *route)
+{
+    // Browsers list text/html first when opening a page. The rest of the
+    // header may not fit; the start is copied all the same.
+    char accept[32] = "";
+    httpd_req_get_hdr_value_str(req, "Accept", accept, sizeof(accept));
+    if (route->method == HTTP_GET && strstr(accept, "text/html")) {
+        char location[64];
+        snprintf(location, sizeof(location), "/login?next=%s", route->uri);
+        httpd_resp_set_status(req, "302 Found");
+        httpd_resp_set_hdr(req, "Location", location);
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        return httpd_resp_send(req, NULL, 0);
+    }
+    send_json_error(req, "401 Unauthorized",
+                    web_auth_password_set() ? "Log in first" : "Set a device password first");
+    return finish_refused(req);
+}
+
 // Runs the route's handler only for a request that passes the cross-site
-// checks (web_origin.h)
+// checks (web_origin.h) and may use the route
 static esp_err_t route_guard(httpd_req_t *req)
 {
     const route_t *route = (const route_t *)req->user_ctx;
@@ -2353,6 +2639,9 @@ static esp_err_t route_guard(httpd_req_t *req)
             httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
                                 "Unknown host name. Open this device by its IP address or its .local name.");
             return ESP_FAIL;
+        }
+        if (!access_allowed(req, route->access)) {
+            return refuse_not_logged_in(req, route);
         }
     }
     return route->handler(req);

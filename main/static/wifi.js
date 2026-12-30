@@ -18,6 +18,7 @@
     const poll = () =>
       fetch('/scan').then(r => {
         if (r.status === 202) return new Promise(ok => setTimeout(ok, SCAN_POLL_MS)).then(poll);
+        if (r.status === 401) goLogin();
         if (!r.ok) throw new Error('Scan failed (' + r.status + ')');
         return r.json();
       });
@@ -43,8 +44,14 @@
     e.preventDefault();
     const ssid = $('ssid').value;
     const pass = $('password').value;
-    if (!confirmRestart('Connect to ' + ssid + '?')) return;
     const st = $('status');
+    const body = { ssid: ssid, password: pass };
+    // Only there during first setup
+    if ($('newPassword')) {
+      body.device_password = newPassword(st);
+      if (!body.device_password) return;
+    }
+    if (!confirmRestart('Connect to ' + ssid + '?')) return;
     showAlert(st, 'Saving\u2026');
     // The device comes back on the chosen network, likely at a new
     // address, so open it by its mDNS name rather than reloading here.
@@ -52,7 +59,7 @@
     fetchJson('/provision', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ssid: ssid, password: pass }),
+      body: JSON.stringify(body),
     })
       .then(data => {
         if (data.success) {
