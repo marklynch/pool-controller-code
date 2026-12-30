@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../main/web_auth.h"
+#include "../main/web_routes.h"
 #include "../main/config.h"
 #include "mbedtls/pkcs5.h"
 #include "nvs.h"
@@ -118,6 +119,66 @@ static void test_access(void)
                      portal ? ", portal" : "", rules[i].allowed[set][in][portal] ? "allowed" : "refused");
             TEST_ASSERT(web_auth_access_allowed(rules[i].access, set, in, portal) ==
                         rules[i].allowed[set][in][portal], msg);
+        }
+    }
+}
+
+typedef struct {
+    const char *uri;
+    int method;
+    route_access_t access;
+} test_route_t;
+
+static const test_route_t *find_route(const test_route_t *routes, size_t count,
+                                      const char *uri, int method)
+{
+    for (size_t i = 0; i < count; i++) {
+        if (routes[i].method == method && strcmp(routes[i].uri, uri) == 0) return &routes[i];
+    }
+    return NULL;
+}
+
+static void test_routes(void)
+{
+    printf("\nAccess level of each route:\n");
+
+    // The firmware's own list
+#define ROUTE_ROW(uri, method, access, handler) { uri, method, access },
+    static const test_route_t routes[] = { WEB_ROUTES(ROUTE_ROW) };
+#undef ROUTE_ROW
+
+    // The only routes that may be used without ACCESS_SETTINGS. Add one here
+    // only if it is safe for anyone on the network.
+    static const test_route_t exceptions[] = {
+        { "/",             HTTP_GET,  ACCESS_STATUS },
+        { "/status",       HTTP_GET,  ACCESS_STATUS },
+        { "/status_view",  HTTP_GET,  ACCESS_STATUS },
+        { "/update/check", HTTP_GET,  ACCESS_STATUS },
+        { "/login",        HTTP_GET,  ACCESS_LOGIN },
+        { "/login",        HTTP_POST, ACCESS_LOGIN },
+        { "/password",     HTTP_GET,  ACCESS_PASSWORD },
+        { "/password",     HTTP_POST, ACCESS_PASSWORD },
+        { "/wifi",         HTTP_GET,  ACCESS_SETUP },
+        { "/scan",         HTTP_GET,  ACCESS_SETUP },
+        { "/provision",    HTTP_POST, ACCESS_SETUP },
+        { "/static/*",     HTTP_GET,  ACCESS_ASSET },
+        { "/favicon.ico",  HTTP_GET,  ACCESS_ASSET },
+        { "/robots.txt",   HTTP_GET,  ACCESS_ASSET },
+    };
+    const size_t route_count = sizeof(routes) / sizeof(routes[0]);
+    const size_t exception_count = sizeof(exceptions) / sizeof(exceptions[0]);
+
+    char msg[128];
+    for (size_t i = 0; i < route_count; i++) {
+        const test_route_t *e = find_route(exceptions, exception_count, routes[i].uri, routes[i].method);
+        snprintf(msg, sizeof(msg), "%s %s: %s", routes[i].method == HTTP_POST ? "POST" : "GET",
+                 routes[i].uri, e ? "its listed exception" : "needs the settings login");
+        TEST_ASSERT(routes[i].access == (e ? e->access : ACCESS_SETTINGS), msg);
+    }
+    for (size_t i = 0; i < exception_count; i++) {
+        if (!find_route(routes, route_count, exceptions[i].uri, exceptions[i].method)) {
+            snprintf(msg, sizeof(msg), "exception %s is still a route", exceptions[i].uri);
+            TEST_ASSERT(false, msg);
         }
     }
 }
@@ -262,6 +323,7 @@ int main(void)
 
     test_pbkdf2_stub();
     test_access();
+    test_routes();
     test_password();
     test_damaged_record();
     test_session();

@@ -15,6 +15,7 @@
 #include "web_log.h"
 #include "web_origin.h"
 #include "web_auth.h"
+#include "web_routes.h"
 #include "tcp_bridge.h"
 #include "system_clock.h"
 #include "esp_wifi.h"
@@ -2550,9 +2551,9 @@ static esp_err_t http_404_error_handler(httpd_req_t *req, httpd_err_code_t err)
 // ======================================================
 // Routes
 // ======================================================
-// Every endpoint except the /ws/log WebSocket (web_log.c) is a row here,
-// registered through route_guard. Its access level (web_auth.h) decides who
-// may use it.
+// Every endpoint except the /ws/log WebSocket (web_log.c) is a row of
+// WEB_ROUTES (web_routes.h), registered through route_guard. Its access level
+// (web_auth.h) decides who may use it.
 
 typedef struct {
     const char *uri;
@@ -2561,38 +2562,9 @@ typedef struct {
     esp_err_t (*handler)(httpd_req_t *req);
 } route_t;
 
-static const route_t ROUTES[] = {
-    { "/",                   HTTP_GET,  ACCESS_STATUS,   home_get_handler },
-    { "/status",             HTTP_GET,  ACCESS_STATUS,   status_get_handler },
-    { "/status_view",        HTTP_GET,  ACCESS_STATUS,   status_view_get_handler },
-    { "/login",              HTTP_GET,  ACCESS_LOGIN,    login_get_handler },
-    { "/login",              HTTP_POST, ACCESS_LOGIN,    login_post_handler },
-    { "/logout",             HTTP_POST, ACCESS_SETTINGS, logout_post_handler },
-    { "/password",           HTTP_GET,  ACCESS_PASSWORD, password_get_handler },
-    { "/password",           HTTP_POST, ACCESS_PASSWORD, password_post_handler },
-    { "/wifi",               HTTP_GET,  ACCESS_SETUP,    wifi_get_handler },
-    { "/scan",               HTTP_GET,  ACCESS_SETUP,    scan_get_handler },
-    { "/provision",          HTTP_POST, ACCESS_SETUP,    provision_post_handler },
-    { "/mqtt_config",        HTTP_GET,  ACCESS_SETTINGS, mqtt_config_get_handler },
-    { "/mqtt_config",        HTTP_POST, ACCESS_SETTINGS, mqtt_config_post_handler },
-    { "/device",             HTTP_GET,  ACCESS_SETTINGS, device_get_handler },
-    { "/usage_report",       HTTP_POST, ACCESS_SETTINGS, usage_report_post_handler },
-    { "/tcp_bridge",         HTTP_POST, ACCESS_SETTINGS, tcp_bridge_post_handler },
-    { "/reboot",             HTTP_POST, ACCESS_SETTINGS, reboot_post_handler },
-    { "/ha-reset",           HTTP_POST, ACCESS_SETTINGS, ha_reset_post_handler },
-    { "/update",             HTTP_GET,  ACCESS_SETTINGS, update_get_handler },
-    { "/update",             HTTP_POST, ACCESS_SETTINGS, update_post_handler },
-    { "/update/check",       HTTP_GET,  ACCESS_STATUS,   update_check_handler },    // The dashboard shows it
-    { "/update/github",      HTTP_POST, ACCESS_SETTINGS, update_github_post_handler },
-    { "/update/auto_check",  HTTP_POST, ACCESS_SETTINGS, update_auto_check_post_handler },
-    { "/log_view",           HTTP_GET,  ACCESS_SETTINGS, log_view_handler },
-    { "/unknown_msgs",       HTTP_GET,  ACCESS_SETTINGS, unknown_msgs_json_handler },
-    { "/unknown_msgs_view",  HTTP_GET,  ACCESS_SETTINGS, unknown_msgs_view_handler },
-    { "/unknown_msgs/clear", HTTP_POST, ACCESS_SETTINGS, unknown_msgs_clear_handler },
-    { "/static/*",           HTTP_GET,  ACCESS_ASSET,    static_file_handler },
-    { "/favicon.ico",        HTTP_GET,  ACCESS_ASSET,    favicon_redirect_handler },
-    { "/robots.txt",         HTTP_GET,  ACCESS_ASSET,    robots_txt_handler },
-};
+#define ROUTE_ROW(uri, method, access, handler) { uri, method, access, handler },
+static const route_t ROUTES[] = { WEB_ROUTES(ROUTE_ROW) };
+#undef ROUTE_ROW
 
 static bool access_allowed(httpd_req_t *req, route_access_t access)
 {
