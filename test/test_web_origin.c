@@ -149,6 +149,45 @@ static void test_request_glue(void)
     TEST_ASSERT(!web_origin_request_allowed(&req), "over-long Host rejected");
 }
 
+static void expect_host(const char *host, bool portal, bool expected)
+{
+    char msg[256];
+    snprintf(msg, sizeof(msg), "Host=%s%s -> %s", host ? host : "(none)",
+             portal ? " [portal]" : "", expected ? "allowed" : "rejected");
+    TEST_ASSERT(web_origin_host_check(host, MDNS, portal) == expected, msg);
+}
+
+static void test_get_host(void)
+{
+    printf("\nGET requests (Host only):\n");
+    expect_host("192.168.1.50", false, true);
+    expect_host("192.168.1.50:80", false, true);
+    expect_host("[fe80::1]", false, true);
+    expect_host(MDNS ".local", false, true);
+    expect_host(NULL, false, true);
+    expect_host("evil.example", false, false);
+    expect_host("pool.lan", false, false);
+    expect_host("192.168.1.50.evil.example", false, false);
+    expect_host("captive.apple.com", true, true);
+
+    httpd_req_t req = { .method = HTTP_GET, .uri = "/status" };
+    s_origin = NULL; s_portal = false;
+    s_host = "192.168.1.50";
+    TEST_ASSERT(web_origin_host_allowed(&req), "GET by IP address allowed");
+    s_host = NULL;
+    TEST_ASSERT(web_origin_host_allowed(&req), "GET without Host allowed");
+    s_host = "evil.example";
+    TEST_ASSERT(!web_origin_host_allowed(&req), "rebinding GET rejected");
+    s_portal = true;
+    TEST_ASSERT(web_origin_host_allowed(&req), "GET under any host allowed in portal");
+    s_portal = false;
+
+    static char long_host[200];
+    memset(long_host, 'a', sizeof(long_host) - 1);
+    s_host = long_host;
+    TEST_ASSERT(!web_origin_host_allowed(&req), "GET with over-long Host rejected");
+}
+
 int main(void)
 {
     printf("========================================\n");
@@ -161,6 +200,7 @@ int main(void)
     test_dns_rebinding();
     test_portal();
     test_request_glue();
+    test_get_host();
 
     printf("\n========================================\n");
     printf("  Results: %d passed, %d failed\n", tests_passed, tests_failed);

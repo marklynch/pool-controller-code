@@ -11,9 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 ### Fixed
 - The Debug log page no longer disconnects, losing log lines, when a batch of the log ends part-way through a character such as `°`
+- The Debug log page no longer slides the text you have scrolled back to as new lines arrive, once it holds more than 2000 lines
 ### Removed
 ### Deprecated
 ### Security
+- The web UI's pages and `/status` now answer only when opened by the device's IP address or its `.local` name, as settings changes already did. A malicious website could point its own domain at the device (DNS rebinding) and read the WiFi name, MQTT broker and username, and pool state. If you open the device by another name, such as one set in your router's DNS, use the IP address or the `.local` name instead, including in scripts that read `/status`. The rescue portal is unaffected
 
 ## [2.6.0] - 2026-12-29
 ### Added

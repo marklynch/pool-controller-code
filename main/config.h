@@ -26,7 +26,7 @@
 #define HTTP_RECV_TIMEOUT_SEC          10      // Timeout for receiving requests
 #define HTTP_SEND_TIMEOUT_SEC          10      // Timeout for sending responses
 #define HTTP_STACK_SIZE                8192    // Stack size for HTTP server task
-#define WEB_ORIGIN_HEADER_MAX          96      // Buffer for the Origin/Host headers checked on POSTs and /ws/log (web_origin.c)
+#define WEB_ORIGIN_HEADER_MAX          96      // Buffer for the Origin/Host headers checked on requests (web_origin.c)
 
 // TCP Bridge
 #define TCP_BRIDGE_PORT                7373

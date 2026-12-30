@@ -187,7 +187,9 @@ tr.detail code { word-break: break-all; white-space: normal; }
 .tag.err { background: color-mix(in srgb, var(--danger), transparent 75%); }
 
 /* ---- Debug log ---- */
-pre.log { height: 65vh; overflow: auto; margin: 0; padding: 0.75rem 1rem; font-size: 0.78rem; line-height: 1.55; white-space: pre-wrap; word-break: break-all; background: var(--log-bg); color: var(--log-fg); border-radius: var(--radius-medium); }
+/* log.js keeps the reader's place when it trims old lines; the browser's own
+   scroll anchoring would correct for them a second time */
+pre.log { height: 65vh; overflow: auto; overflow-anchor: none; margin: 0; padding: 0.75rem 1rem; font-size: 0.78rem; line-height: 1.55; white-space: pre-wrap; word-break: break-all; background: var(--log-bg); color: var(--log-fg); border-radius: var(--radius-medium); }
 pre.log .lE { color: #f09595; }
 pre.log .lW { color: #efa94a; }
 pre.log .lD, pre.log .lV { color: #8b949e; }
