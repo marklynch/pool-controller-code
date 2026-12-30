@@ -82,6 +82,28 @@ bool web_origin_check(const char *origin, const char *host,
     return portal_active || host_is_trusted(host, mdns_hostname);
 }
 
+bool web_origin_host_check(const char *host, const char *mdns_hostname, bool portal_active)
+{
+    return !host || portal_active || host_is_trusted(host, mdns_hostname);
+}
+
+bool web_origin_host_allowed(httpd_req_t *req)
+{
+    char host[WEB_ORIGIN_HEADER_MAX] = "";
+    bool have_host = httpd_req_get_hdr_value_len(req, "Host") > 0;
+
+    // A Host too long for the buffer fails to read, which rejects the request
+    bool ok = (!have_host ||
+               httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) == ESP_OK) &&
+              web_origin_host_check(have_host ? host : NULL,
+                                    wifi_get_mdns_hostname(), wifi_is_provisioning_active());
+
+    if (!ok) {
+        ESP_LOGW(TAG, "Rejected GET %s for unknown host %s", req->uri, host);
+    }
+    return ok;
+}
+
 bool web_origin_request_allowed(httpd_req_t *req)
 {
     char origin[WEB_ORIGIN_HEADER_MAX] = "";

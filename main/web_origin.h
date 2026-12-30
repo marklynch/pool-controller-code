@@ -31,4 +31,19 @@ bool web_origin_check(const char *origin, const char *host,
  */
 bool web_origin_request_allowed(httpd_req_t *req);
 
+/**
+ * Host check for the web UI's GET requests. A browser leaves Origin off a
+ * same-origin GET, so a page using DNS rebinding looks like the device's own
+ * pages except for its Host. Host must name this device, as above; any Host
+ * is accepted while the rescue portal is up. A request with no Host is
+ * allowed: every browser sends one.
+ */
+bool web_origin_host_check(const char *host, const char *mdns_hostname, bool portal_active);
+
+/**
+ * web_origin_host_check() applied to a request's headers, with this device's
+ * mDNS hostname and portal state. Logs a warning when it rejects.
+ */
+bool web_origin_host_allowed(httpd_req_t *req);
+
 #endif // WEB_ORIGIN_H

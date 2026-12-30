@@ -2137,115 +2137,6 @@ static esp_err_t log_view_handler(httpd_req_t *req)
 }
 
 // ======================================================
-// URI Handlers
-// ======================================================
-
-static const httpd_uri_t root_uri = {
-    .uri = "/",
-    .method = HTTP_GET,
-    .handler = home_get_handler
-};
-
-static const httpd_uri_t wifi_uri = {
-    .uri = "/wifi",
-    .method = HTTP_GET,
-    .handler = wifi_get_handler
-};
-
-static const httpd_uri_t scan_uri = {
-    .uri = "/scan",
-    .method = HTTP_GET,
-    .handler = scan_get_handler
-};
-
-static const httpd_uri_t status_uri = {
-    .uri = "/status",
-    .method = HTTP_GET,
-    .handler = status_get_handler
-};
-
-static const httpd_uri_t status_view_uri = {
-    .uri = "/status_view",
-    .method = HTTP_GET,
-    .handler = status_view_get_handler
-};
-
-static const httpd_uri_t device_uri = {
-    .uri = "/device",
-    .method = HTTP_GET,
-    .handler = device_get_handler
-};
-
-static const httpd_uri_t mqtt_config_get_uri = {
-    .uri = "/mqtt_config",
-    .method = HTTP_GET,
-    .handler = mqtt_config_get_handler
-};
-
-static const httpd_uri_t update_get_uri = {
-    .uri = "/update",
-    .method = HTTP_GET,
-    .handler = update_get_handler
-};
-
-static const httpd_uri_t update_check_uri = {
-    .uri = "/update/check",
-    .method = HTTP_GET,
-    .handler = update_check_handler
-};
-
-static const httpd_uri_t unknown_msgs_json_uri = {
-    .uri = "/unknown_msgs",
-    .method = HTTP_GET,
-    .handler = unknown_msgs_json_handler
-};
-
-static const httpd_uri_t log_view_uri = {
-    .uri = "/log_view",
-    .method = HTTP_GET,
-    .handler = log_view_handler
-};
-
-static const httpd_uri_t unknown_msgs_view_uri = {
-    .uri = "/unknown_msgs_view",
-    .method = HTTP_GET,
-    .handler = unknown_msgs_view_handler
-};
-
-// Every POST changes state, so all of them are registered through
-// post_guard, which runs the route's handler only for a request that passes
-// the cross-site check (web_origin.h)
-typedef struct {
-    const char *uri;
-    esp_err_t (*handler)(httpd_req_t *req);
-} post_route_t;
-
-static const post_route_t POST_ROUTES[] = {
-    { "/provision",          provision_post_handler },
-    { "/mqtt_config",        mqtt_config_post_handler },
-    { "/update",             update_post_handler },
-    { "/update/github",      update_github_post_handler },
-    { "/update/auto_check",  update_auto_check_post_handler },
-    { "/usage_report",       usage_report_post_handler },
-    { "/tcp_bridge",         tcp_bridge_post_handler },
-    { "/reboot",             reboot_post_handler },
-    { "/ha-reset",           ha_reset_post_handler },
-    { "/unknown_msgs/clear", unknown_msgs_clear_handler },
-};
-
-static esp_err_t post_guard(httpd_req_t *req)
-{
-    if (!web_origin_request_allowed(req)) {
-        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Cross-site request rejected");
-        return ESP_FAIL;
-    }
-    const post_route_t *route = (const post_route_t *)req->user_ctx;
-    return route->handler(req);
-}
-
-
-
-// ======================================================
 // Static File Table
 // ======================================================
 // To add a new static file:
@@ -2362,12 +2253,6 @@ static esp_err_t static_file_handler(httpd_req_t *req)
     return ESP_FAIL;
 }
 
-static const httpd_uri_t static_files_uri = {
-    .uri     = "/static/*",
-    .method  = HTTP_GET,
-    .handler = static_file_handler,
-};
-
 // Redirect /favicon.ico (browser convention - requested without a <link> tag)
 // to the canonical location under /static/
 static esp_err_t favicon_redirect_handler(httpd_req_t *req)
@@ -2388,21 +2273,6 @@ static esp_err_t robots_txt_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
-static const httpd_uri_t robots_txt_uri = {
-    .uri     = "/robots.txt",
-    .method  = HTTP_GET,
-    .handler = robots_txt_handler,
-};
-
-// ======================================================
-// Favicon Handler
-// ======================================================
-static const httpd_uri_t favicon_redirect_uri = {
-    .uri     = "/favicon.ico",
-    .method  = HTTP_GET,
-    .handler = favicon_redirect_handler,
-};
-
 // Custom 404 error handler
 // In provisioning mode: serves the WiFi config page for captive portal detection
 // Otherwise: returns a standard 404
@@ -2419,38 +2289,92 @@ static esp_err_t http_404_error_handler(httpd_req_t *req, httpd_err_code_t err)
 }
 
 // ======================================================
+// Routes
+// ======================================================
+// Every endpoint except the /ws/log WebSocket (web_log.c) is a row here,
+// registered through route_guard.
+
+// What a route exposes. Status and settings routes get the same checks for
+// now; a login will be required for settings only (#52).
+typedef enum {
+    ACCESS_ASSET,       // Fixed content, the same on every device: no checks
+    ACCESS_STATUS,      // Read-only pool and device state
+    ACCESS_SETTINGS,    // Shows or changes settings, or is only used by a page that does
+} route_access_t;
+
+typedef struct {
+    const char *uri;
+    httpd_method_t method;
+    route_access_t access;
+    esp_err_t (*handler)(httpd_req_t *req);
+} route_t;
+
+static const route_t ROUTES[] = {
+    { "/",                   HTTP_GET,  ACCESS_STATUS,   home_get_handler },
+    { "/status",             HTTP_GET,  ACCESS_STATUS,   status_get_handler },
+    { "/status_view",        HTTP_GET,  ACCESS_STATUS,   status_view_get_handler },
+    { "/wifi",               HTTP_GET,  ACCESS_SETTINGS, wifi_get_handler },
+    { "/scan",               HTTP_GET,  ACCESS_SETTINGS, scan_get_handler },
+    { "/provision",          HTTP_POST, ACCESS_SETTINGS, provision_post_handler },
+    { "/mqtt_config",        HTTP_GET,  ACCESS_SETTINGS, mqtt_config_get_handler },
+    { "/mqtt_config",        HTTP_POST, ACCESS_SETTINGS, mqtt_config_post_handler },
+    { "/device",             HTTP_GET,  ACCESS_SETTINGS, device_get_handler },
+    { "/usage_report",       HTTP_POST, ACCESS_SETTINGS, usage_report_post_handler },
+    { "/tcp_bridge",         HTTP_POST, ACCESS_SETTINGS, tcp_bridge_post_handler },
+    { "/reboot",             HTTP_POST, ACCESS_SETTINGS, reboot_post_handler },
+    { "/ha-reset",           HTTP_POST, ACCESS_SETTINGS, ha_reset_post_handler },
+    { "/update",             HTTP_GET,  ACCESS_SETTINGS, update_get_handler },
+    { "/update",             HTTP_POST, ACCESS_SETTINGS, update_post_handler },
+    { "/update/check",       HTTP_GET,  ACCESS_STATUS,   update_check_handler },    // The dashboard shows it
+    { "/update/github",      HTTP_POST, ACCESS_SETTINGS, update_github_post_handler },
+    { "/update/auto_check",  HTTP_POST, ACCESS_SETTINGS, update_auto_check_post_handler },
+    { "/log_view",           HTTP_GET,  ACCESS_SETTINGS, log_view_handler },
+    { "/unknown_msgs",       HTTP_GET,  ACCESS_SETTINGS, unknown_msgs_json_handler },
+    { "/unknown_msgs_view",  HTTP_GET,  ACCESS_SETTINGS, unknown_msgs_view_handler },
+    { "/unknown_msgs/clear", HTTP_POST, ACCESS_SETTINGS, unknown_msgs_clear_handler },
+    { "/static/*",           HTTP_GET,  ACCESS_ASSET,    static_file_handler },
+    { "/favicon.ico",        HTTP_GET,  ACCESS_ASSET,    favicon_redirect_handler },
+    { "/robots.txt",         HTTP_GET,  ACCESS_ASSET,    robots_txt_handler },
+};
+
+// Runs the route's handler only for a request that passes the cross-site
+// checks (web_origin.h)
+static esp_err_t route_guard(httpd_req_t *req)
+{
+    const route_t *route = (const route_t *)req->user_ctx;
+
+    if (route->access != ACCESS_ASSET) {
+        if (route->method == HTTP_POST) {
+            if (!web_origin_request_allowed(req)) {
+                httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "Cross-site request rejected");
+                return ESP_FAIL;
+            }
+        } else if (!web_origin_host_allowed(req)) {
+            httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
+                                "Unknown host name. Open this device by its IP address or its .local name.");
+            return ESP_FAIL;
+        }
+    }
+    return route->handler(req);
+}
+
+// ======================================================
 // Public Functions
 // ======================================================
 
 esp_err_t web_handlers_register(httpd_handle_t server)
 {
-    // Register main application handlers
-    httpd_register_uri_handler(server, &root_uri);
-    httpd_register_uri_handler(server, &wifi_uri);
-    httpd_register_uri_handler(server, &scan_uri);
-    httpd_register_uri_handler(server, &status_uri);
-    httpd_register_uri_handler(server, &status_view_uri);
-    httpd_register_uri_handler(server, &device_uri);
-    httpd_register_uri_handler(server, &mqtt_config_get_uri);
-    httpd_register_uri_handler(server, &update_get_uri);
-    httpd_register_uri_handler(server, &update_check_uri);
-    httpd_register_uri_handler(server, &unknown_msgs_json_uri);
-    httpd_register_uri_handler(server, &unknown_msgs_view_uri);
     // httpd copies the URI and handler fields, so a stack descriptor is fine
-    for (size_t i = 0; i < sizeof(POST_ROUTES) / sizeof(POST_ROUTES[0]); i++) {
-        httpd_uri_t post_uri = {
-            .uri      = POST_ROUTES[i].uri,
-            .method   = HTTP_POST,
-            .handler  = post_guard,
-            .user_ctx = (void *)&POST_ROUTES[i],
+    for (size_t i = 0; i < sizeof(ROUTES) / sizeof(ROUTES[0]); i++) {
+        httpd_uri_t uri = {
+            .uri      = ROUTES[i].uri,
+            .method   = ROUTES[i].method,
+            .handler  = route_guard,
+            .user_ctx = (void *)&ROUTES[i],
         };
-        httpd_register_uri_handler(server, &post_uri);
+        httpd_register_uri_handler(server, &uri);
     }
-    httpd_register_uri_handler(server, &log_view_uri);
-    web_log_register(server);                                 // /ws/log WebSocket
-    httpd_register_uri_handler(server, &static_files_uri);  // /static/* wildcard
-    httpd_register_uri_handler(server, &favicon_redirect_uri); // /favicon.ico -> /static/favicon.ico
-    httpd_register_uri_handler(server, &robots_txt_uri);
+    web_log_register(server);   // /ws/log WebSocket
 
     esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_SCAN_DONE, scan_done_event_handler, NULL);
 
