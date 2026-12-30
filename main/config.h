@@ -166,7 +166,7 @@
 // ======================================================
 
 #define WEB_LOG_RING_SIZE              8192    // Bytes of log queued for viewers between sends (static, always allocated)
-#define WEB_LOG_FRAME_MAX              1024    // Max bytes per WebSocket text frame (static send buffer)
+#define WEB_LOG_FRAME_MAX              1024    // Max bytes per WebSocket frame (static send buffer)
 #define WEB_LOG_TX_PREFIX              "TX "   // Page -> device frame: "TX <hex>" sends <hex> to the bus
 #define WEB_LOG_RX_MAX                 (3 + 3 * BUS_MESSAGE_MAX_SIZE)  // Largest frame accepted from the page: prefix + a full frame as spaced hex
 #define WEB_LOG_TX_QUEUE_LEN           2       // Bus sends queued from the page while one is in progress

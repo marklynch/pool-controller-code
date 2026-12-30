@@ -200,9 +200,11 @@ static void send_frame_work(void *arg)
         return;
     }
 
+    // Binary, because a batch can end part-way through a UTF-8 character and
+    // browsers close the connection on a text frame that isn't valid UTF-8
     httpd_ws_frame_t frame = {
         .final   = true,
-        .type    = HTTPD_WS_TYPE_TEXT,
+        .type    = HTTPD_WS_TYPE_BINARY,
         .payload = (uint8_t *)s_frame,
         .len     = s_frame_len,
     };

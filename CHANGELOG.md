@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 ### Changed
 ### Fixed
+- The Debug log page no longer disconnects, losing log lines, when a batch of the log ends part-way through a character such as `°`
 ### Removed
 ### Deprecated
 ### Security

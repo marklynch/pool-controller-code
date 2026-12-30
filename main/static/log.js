@@ -95,6 +95,10 @@
 
   function connect() {
     ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/log');
+    // The log arrives as binary frames that can split a character between
+    // them, so decode each connection's frames as one stream
+    ws.binaryType = 'arraybuffer';
+    const decoder = new TextDecoder();
     ws.onopen = () => {
       if (everOpen) add(['--- reconnected ---']);
       everOpen = true;
@@ -104,7 +108,7 @@
       updateStatus();
     };
     ws.onmessage = e => {
-      const parts = (partial + e.data).split('\n');
+      const parts = (partial + decoder.decode(e.data, { stream: true })).split('\n');
       partial = parts.pop();
       add(parts.map(l => l.replace(/\r$/, '')));
     };
