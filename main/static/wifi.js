@@ -39,6 +39,22 @@
       });
   }
 
+  // Saved from the setup network. It goes away as the device joins the chosen
+  // one, so the phone can't follow by itself: opening the new address from
+  // here would only replace this page with a browser error. Say what to do
+  // and stay put.
+  function showPortalSaved(el, ssid, host, ap) {
+    const url = 'http://' + host + '.local/';
+    const link = mkEl('a', url);
+    link.href = url;
+    // One child: the alert box lays its children out side by side
+    const text = mkEl('div', 'Saved. Reconnect this phone to \u201c' + ssid + '\u201d, then open ');
+    text.append(link, '. If the ' + ap + ' setup network comes back, the device couldn\u2019t join: ' +
+      'check the password. That takes about 2 minutes, or 15 if the network can\u2019t be found.');
+    showAlert(el, '', 'success');
+    el.append(text);
+  }
+
   $('wifiForm').addEventListener('submit', function (e) {
     e.preventDefault();
     const ssid = $('ssid').value;
@@ -49,13 +65,17 @@
     // The device comes back on the chosen network, likely at a new
     // address, so open it by its mDNS name rather than reloading here.
     const host = this.dataset.host;
+    const portal = this.dataset.portal === '1';
+    const ap = this.dataset.ap;
     fetchJson('/provision', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ssid: ssid, password: pass }),
     })
       .then(data => {
-        if (data.success) {
+        if (data.success && portal) {
+          showPortalSaved(st, ssid, host, ap);
+        } else if (data.success) {
           restartReload(st, 'Saved.', host ? 'http://' + host + '.local/' : '');
         } else {
           showStatus('Failed: ' + data.message, true);

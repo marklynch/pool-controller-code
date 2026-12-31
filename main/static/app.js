@@ -140,3 +140,35 @@ document.addEventListener('click', function (e) {
   const t = e.target.closest('[data-sidebar-toggle]');
   if (t) t.closest('[data-sidebar-layout]')?.toggleAttribute('data-sidebar-open');
 });
+
+// Every password box gets an eye button that shows what has been typed, to
+// check it on a phone keyboard. Run once the page's HTML has been parsed.
+function addPasswordToggles() {
+  document.querySelectorAll('input[type=password]').forEach(input => {
+    const box = mkEl('div', undefined, 'pw');
+    const btn = mkEl('button', undefined, 'pw-toggle');
+    const icon = mkEl('span', undefined, 'i i-eye');
+    btn.type = 'button';
+    btn.setAttribute('aria-label', 'Show password');
+    btn.setAttribute('aria-pressed', 'false');
+    btn.appendChild(icon);
+    // Keep focus, and so the phone's keyboard, in the box
+    btn.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+    });
+    btn.addEventListener('click', function () {
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.setAttribute('aria-pressed', String(show));
+      icon.className = show ? 'i i-eye-off' : 'i i-eye';
+    });
+    // A phone keyboard must not "correct" a password while it is shown
+    input.setAttribute('autocapitalize', 'none');
+    input.setAttribute('autocorrect', 'off');
+    input.spellcheck = false;
+    input.replaceWith(box);
+    box.append(input, btn);
+  });
+}
+
+document.addEventListener('DOMContentLoaded', addPasswordToggles);

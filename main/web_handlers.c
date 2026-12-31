@@ -524,6 +524,12 @@ static esp_err_t wifi_get_handler(httpd_req_t *req)
     send_str(req, conn.wifi_weak ? WIFI_WEAK_NOTE : NULL);
     send_str(req, "<form id='wifiForm' class='card narrow' data-host='");
     send_str(req, wifi_get_mdns_hostname());   // generated name: no escaping needed
+    if (wifi_is_provisioning_active()) {
+        char ap_ssid[32];
+        wifi_get_softap_ssid(ap_ssid, sizeof(ap_ssid));
+        send_str(req, "' data-portal='1' data-ap='");
+        send_str(req, ap_ssid);    // generated name too
+    }
     send_str(req, "'>");
     send_str(req, WIFI_PAGE_FORM);
     send_page_script(req, "wifi", " data-scan-poll-ms='" STR(WIFI_SCAN_POLL_MS) "'"

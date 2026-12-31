@@ -8,7 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- Password boxes in the web UI (WiFi and MQTT) have an eye button that shows what you have typed
 ### Changed
+- After saving a network from the setup network, the WiFi page now says how to reach the device and how to tell that it couldn't join, instead of trying to open an address your phone can't reach yet
 ### Fixed
 - The Debug log page no longer disconnects, losing log lines, when a batch of the log ends part-way through a character such as `°`
 - The Debug log page no longer slides the text you have scrolled back to as new lines arrive, once it holds more than 2000 lines

@@ -48,6 +48,7 @@ static char s_mdns_hostname[64] = {0};
 static esp_err_t start_http_server(void);
 static void log_web_endpoints(const char *host);
 static esp_err_t start_station(void);
+static void set_mdns_hostname(void);
 
 // ======================================================
 // WiFi Credential Management
@@ -183,22 +184,16 @@ static void start_mdns_service(void)
         return;
     }
 
-    // Build unique hostname and instance names from last 3 MAC bytes
+    // Build unique instance names from last 3 MAC bytes
     uint8_t mac[6];
     esp_wifi_get_mac(WIFI_IF_STA, mac);
 
-    char hostname[32];
+    const char *hostname = s_mdns_hostname;
     char instance_name[32];
-    snprintf(hostname,            sizeof(hostname),
-             "%s-%02X%02X%02X", MDNS_HOSTNAME, mac[3], mac[4], mac[5]);
     snprintf(instance_name,       sizeof(instance_name),
              "%s %02X%02X%02X", MDNS_INSTANCE_NAME, mac[3], mac[4], mac[5]);
     snprintf(s_bridge_instance_name, sizeof(s_bridge_instance_name),
              "%s %02X%02X%02X", MDNS_INSTANCE_DEBUG_NAME, mac[3], mac[4], mac[5]);
-
-    // Cache hostname for use elsewhere (e.g. web UI)
-    strncpy(s_mdns_hostname, hostname, sizeof(s_mdns_hostname) - 1);
-    s_mdns_hostname[sizeof(s_mdns_hostname) - 1] = '\0';
 
     // ESP-IDF requires hostname to be set before instance name
     if (mdns_hostname_set(hostname) != ESP_OK ||
@@ -383,7 +378,17 @@ static void log_web_endpoints(const char *host)
 // WiFi Initialization
 // ======================================================
 
-static void get_device_service_name(char *service_name, size_t max)
+// The web UI names this address before the device has joined a network, so it
+// is set at init rather than when mDNS starts.
+static void set_mdns_hostname(void)
+{
+    uint8_t mac[6];
+    esp_wifi_get_mac(WIFI_IF_STA, mac);
+    snprintf(s_mdns_hostname, sizeof(s_mdns_hostname),
+             "%s-%02X%02X%02X", MDNS_HOSTNAME, mac[3], mac[4], mac[5]);
+}
+
+void wifi_get_softap_ssid(char *service_name, size_t max)
 {
     uint8_t eth_mac[6];
     esp_wifi_get_mac(WIFI_IF_STA, eth_mac);
@@ -408,7 +413,7 @@ static void get_device_service_name(char *service_name, size_t max)
 static esp_err_t rescue_portal_start(void)
 {
     char ap_ssid[32];
-    get_device_service_name(ap_ssid, sizeof(ap_ssid));
+    wifi_get_softap_ssid(ap_ssid, sizeof(ap_ssid));
 
     wifi_config_t ap_config = {
         .ap = {
@@ -563,6 +568,7 @@ esp_err_t wifi_provisioning_init(void)
     // Initialize WiFi
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    set_mdns_hostname();    // before the station starts: getting an IP uses it
 
     // Register event handlers
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT,
