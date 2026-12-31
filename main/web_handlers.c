@@ -920,7 +920,10 @@ static esp_err_t login_get_handler(httpd_req_t *req)
         "<div data-field><label for='password'>Device password</label>"
         "<input type='password' id='password' autocomplete='current-password' autofocus required></div>"
         "<div class='toolbar'><button type='submit'>Log in</button></div>"
-        "<p class='muted'><a href='" WEB_AUTH_README_URL "' target='_blank'>Forgotten the password?</a></p>"
+        // The gist is spelled out: the link needs internet, which a phone on
+        // the rescue portal may not have
+        "<p class='muted'>Forgotten it? Erase the device's saved settings over USB, then set it up "
+        "again. <a href='" WEB_AUTH_README_URL "' target='_blank'>Full steps</a></p>"
         "<div id='status' role='alert' hidden></div></form>");
     send_login_script(req);
     send_page_end(req);
