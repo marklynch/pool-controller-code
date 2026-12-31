@@ -62,6 +62,9 @@ const char* wifi_get_device_ip(void);
  */
 const char* wifi_get_mdns_hostname(void);
 
+/** Write the setup network's name (POOL_ and the MAC suffix) to `ssid`. */
+void wifi_get_softap_ssid(char *ssid, size_t max);
+
 /**
  * Advertise or withdraw the TCP bridge's _pool-bridge._tcp mDNS service, to
  * follow the TCP server setting. A no-op until mDNS has started, which then

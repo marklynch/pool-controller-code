@@ -81,6 +81,9 @@
 .i-pause { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='6' y='5' width='4' height='14' rx='1'/%3E%3Crect x='14' y='5' width='4' height='14' rx='1'/%3E%3C/svg%3E"); }
 .i-play { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 4v16l13-8z'/%3E%3C/svg%3E"); }
 
+.i-eye { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E"); }
+.i-eye-off { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3Cpath d='M4 4l16 16'/%3E%3C/svg%3E"); }
+
 .i-chart { --i: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20h16M7 16v-4M12 16V8M17 16v-7'/%3E%3C/svg%3E"); }
 
 /* ---- Shell: sidebar, top bar (narrow screens only) ---- */
@@ -167,6 +170,16 @@ a.chip:hover { color: var(--foreground); }
 .dropzone { position: relative; display: flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 1.25rem; border: 1px dashed var(--input); border-radius: var(--radius-medium); color: var(--muted-foreground); font-size: var(--text-7); cursor: pointer; text-align: center; }
 .dropzone:hover, .dropzone.over { border-color: var(--primary); color: var(--foreground); }
 .dropzone input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+
+/* ---- Password boxes: app.js adds the show/hide button ---- */
+.pw { position: relative; }
+.pw input { padding-right: 2.75rem; }
+.pw-toggle {
+  position: absolute; top: 0; bottom: 0; right: 0; width: 2.75rem; margin: 0; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: none; border: 0; box-shadow: none; color: var(--muted-foreground);
+}
+.pw-toggle:hover { background: none; color: var(--foreground); }
 
 /* ---- Unknown messages table ---- */
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-medium); }
