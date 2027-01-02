@@ -19,6 +19,7 @@
 #include "wifi_provisioning.h"
 #include "tcp_bridge.h"
 #include "web_log.h"
+#include "web_auth.h"
 #include "message_decoder.h"
 #include "register_requester.h"
 #include "version_broadcast.h"
@@ -212,6 +213,9 @@ void app_main(void)
     // TCP server setting: read by mDNS (started on WiFi connect) to decide
     // whether to advertise the bridge, and by the bridge task below
     tcp_bridge_init();
+
+    // Device password and login token: before the HTTP server starts
+    web_auth_init();
 
     // Initialize WiFi and provisioning
     ESP_LOGI(TAG, "Initializing WiFi and provisioning...");

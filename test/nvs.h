@@ -12,6 +12,8 @@
 #include <stdint.h>
 #include "esp_err.h"
 
+#define ESP_ERR_NVS_NOT_FOUND 0x1102
+
 typedef enum { NVS_READONLY, NVS_READWRITE } nvs_open_mode_t;
 typedef int nvs_handle_t;
 

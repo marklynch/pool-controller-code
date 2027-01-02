@@ -12,11 +12,31 @@ function mkEl(tag, txt, cls) {
   return el;
 }
 
+// The device answered 401: this browser's login has ended. Log in, then come
+// back to this page.
+function goLogin() {
+  location.href = '/login?next=' + encodeURIComponent(location.pathname);
+}
+
+// The new device password from the page's two fields for it, or '' after
+// saying in the alert box `el` what is wrong with it.
+function newPassword(el) {
+  const p = $('newPassword').value;
+  // The device counts bytes, and accented letters and emoji take several
+  const max = Number($('newPassword').maxLength);
+  let err = '';
+  if (p !== $('newPassword2').value) err = 'The two device passwords are different.';
+  else if (new TextEncoder().encode(p).length > max) err = 'The device password is too long.';
+  if (err) showAlert(el, err, 'danger');
+  return err ? '' : p;
+}
+
 // fetch(url, init) resolving to the parsed JSON reply. It rejects on a
 // network error and on an HTTP error status ("HTTP 403"): the device's error
 // replies are plain text, so parsing them would only report a JSON syntax
 // error. With `ms`, it also rejects ("Timed out") if the reply takes longer;
-// leave it out where a slow reply must not count as a failure.
+// leave it out where a slow reply must not count as a failure. A 401 opens the
+// login page.
 function fetchJson(url, init, ms) {
   let t;
   if (ms) {
@@ -26,6 +46,7 @@ function fetchJson(url, init, ms) {
   }
   return fetch(url, init)
     .then(r => {
+      if (r.status === 401) goLogin();
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     })

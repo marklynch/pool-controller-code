@@ -81,14 +81,36 @@ Then plug a flat RJ12 cable from the Connect 10 into either RJ12 socket. This bo
 
 1. When the LED is **purple**, the device is in provisioning mode.
 2. On your phone, connect to the WiFi network named **`POOL_AABBCC`** (e.g. `POOL_A1B2C3`) — the `AABBCC` suffix is the last 3 bytes of the device's MAC address, unique to each device. The password is **`poolsetup`**.
-3. In your phone's browser navigate to **http://192.168.4.1** and choose your WiFi network and enter the password.
+3. In your phone's browser navigate to **http://192.168.4.1** and choose your WiFi network, enter its password, and choose a [device password](#device-password).
 4. The device will save the credentials to the device and restart. The LED will turn white then green once connected.
 
 Once on your network the device is accessible at **`http://poolcontrol-AABBCC.local`** — the same `AABBCC` suffix as the AP you provisioned through, so `POOL_A1B2C3` becomes `http://poolcontrol-A1B2C3.local`. That hostname is used throughout the rest of this document.
 
 **Note:** If the wrong password is entered the device will retry for about 30 seconds then return to provisioning mode.
 
-**Note:** To re-provision, erase the flash ("Erase Flash Memory from device" in your IDE) to clear the saved credentials.
+**Note:** To re-provision, change the network on the **WiFi** page, or erase the flash ("Erase Flash Memory from device" in your IDE) to clear the saved credentials.
+
+#### Device password
+
+The device password protects the settings, firmware updates and the debug log. The dashboard, `/status` and Home Assistant work without it.
+
+- **New device:** you choose it along with the WiFi network.
+- **Device updated from a version without one:** the dashboard asks you to set it. Everything keeps running until you do, but the settings pages can't be used. Set it soon after updating, since anyone on your network could set it first.
+- **Changing it or signing out:** on the **Device** page. A login lasts 30 days in each browser.
+- **Forgotten it:** connect the device to a computer over USB and erase its saved settings. This keeps the firmware but clears everything else, including the WiFi and MQTT settings, so you set the device up again afterwards:
+
+  ```bash
+  esptool.py --chip esp32c6 erase_region 0x9000 0x6000
+  ```
+
+The web UI uses plain HTTP, so use a password you don't use anywhere else.
+
+**Scripts** log in once and send the cookie with later requests:
+
+```bash
+curl -c cookies.txt -H 'Content-Type: application/json' -d '{"password":"..."}' http://poolcontrol-AABBCC.local/login
+curl -b cookies.txt -X POST http://poolcontrol-AABBCC.local/reboot
+```
 
 ### 3. Connect Home Assistant
 
@@ -212,13 +234,14 @@ Accuracy is only as good as the numbers entered. The pump's figures are exact, s
 
 ## Web Interface
 
-The device serves a small web UI and JSON API at `http://poolcontrol-AABBCC.local`. It answers to that name and to its IP address only; any other name, such as one from your router's DNS, is refused with a 403 as a protection against malicious websites.
+The device serves a small web UI and JSON API at `http://poolcontrol-AABBCC.local`. It answers to that name and to its IP address only; any other name, such as one from your router's DNS, is refused with a 403 as a protection against malicious websites. Everything except `/`, `/status`, `/status_view` and `/update/check` needs the [device password](#device-password).
 
 | Path | What it is |
 |------|------------|
 | `/` | Home page — system summary, hostname, message counters |
 | `/status_view` | Human-readable pool state |
 | `/status` | The same state as JSON, plus firmware version and [message counters](#message-counters) |
+| `/login`, `/logout`, `/password` | Log in, sign out, and set or change the [device password](#device-password) |
 | `/mqtt_config` | Broker settings — see [Setup step 3](#3-connect-home-assistant) |
 | `/update` | Firmware update — check/install from GitHub, or upload a `.bin` manually |
 | `/unknown_msgs_view` | Bus messages the decoder has no handler for, with a button to clear the buffer |
@@ -228,7 +251,7 @@ The device serves a small web UI and JSON API at `http://poolcontrol-AABBCC.loca
 | `/update/auto_check?enabled=0\|1` | POST endpoint behind the update page's **Automatically check for new releases** checkbox |
 | `/usage_report?enabled=0\|1` | POST endpoint behind the update page's usage reporting checkbox — see [Usage Reporting](#usage-reporting) |
 
-`/wifi`, `/scan` and `/provision` are served only in provisioning mode, and are covered by [Setup step 2](#2-provision-wifi).
+`/wifi`, `/scan` and `/provision` set up the WiFi, and are covered by [Setup step 2](#2-provision-wifi).
 
 ## Usage Reporting
 
@@ -531,7 +554,7 @@ Describes the OTA update system. Covers:
 - **Dual-partition layout** — Updates alternate between `ota_0` and `ota_1`, with automatic rollback if the new firmware fails to boot
 - **Safety** — Image validation before write, boot confirmation required by new firmware, rollback after 3 failed boots
 - **Version information** — Version string generated from `git describe` (e.g. `v1.0.0-5-g870d65b`)
-- **Security notes** — No authentication on the update endpoints currently; see the doc for recommended production hardening
+- **Security notes** — Updating from the web UI needs the [device password](#device-password); see the doc for recommended production hardening
 
 ### Also in this repo
 

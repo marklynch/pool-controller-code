@@ -68,6 +68,8 @@ for test_src in test_*.c; do
         extra_srcs=(../main/framing.c ../main/lighting_colors.c ../main/channel_states.c ../main/filter_pump_type.c ../main/pump_telemetry.c)
     elif [ "$module" = "mqtt_commands" ]; then
         extra_srcs=(../main/framing.c ../main/mqtt_topic.c ../main/lighting_colors.c ../main/channel_states.c)
+    elif [ "$module" = "web_auth" ]; then
+        extra_srcs=(pbkdf2_stub.c)
     elif [ "$module" = "mqtt_publish" ] || [ "$module" = "mqtt_discovery" ]; then
         extra_srcs=(../main/mqtt_topic.c)
         # Strip the publishers the test doesn't call, and with them their

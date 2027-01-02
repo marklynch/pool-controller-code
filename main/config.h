@@ -22,11 +22,23 @@
 
 // HTTP Server
 #define HTTP_SERVER_PORT               80
-#define HTTP_MAX_URI_HANDLERS          28      // Number of endpoint handlers (26 registered; spare for growth)
+#define HTTP_MAX_URI_HANDLERS          34      // Number of endpoint handlers (31 registered; spare for growth)
 #define HTTP_RECV_TIMEOUT_SEC          10      // Timeout for receiving requests
 #define HTTP_SEND_TIMEOUT_SEC          10      // Timeout for sending responses
 #define HTTP_STACK_SIZE                8192    // Stack size for HTTP server task
 #define WEB_ORIGIN_HEADER_MAX          96      // Buffer for the Origin/Host headers checked on requests (web_origin.c)
+
+// Web UI login (web_auth.c). Hashing runs on the HTTP server's only task, so
+// the iteration count trades login time against the cost of guessing from a
+// stolen hash; each hash logs how long it took
+#define WEB_AUTH_PBKDF2_ITERATIONS     5000
+#define WEB_AUTH_PASSWORD_MIN          8       // Device password length, in bytes
+#define WEB_AUTH_PASSWORD_MAX          64
+#define WEB_AUTH_SESSION_MAX_AGE_S     (30 * 24 * 3600) // How long a browser keeps its login
+#define WEB_AUTH_MAX_FAILURES          5       // Wrong passwords in a row before logins are refused
+#define WEB_AUTH_LOCKOUT_MIN_S         30      // First refusal; doubles with each further wrong password
+#define WEB_AUTH_LOCKOUT_MAX_S         (15 * 60)
+#define WEB_AUTH_README_URL            "https://github.com/marklynch/pool-controller-code#device-password"
 
 // TCP Bridge
 #define TCP_BRIDGE_PORT                7373
@@ -214,7 +226,9 @@
 #define BUS_MESSAGE_MAX_SIZE           256     // Maximum bus message size in bytes
 
 // HTTP Response Buffers
-#define HTTP_PROVISION_BUFFER_SIZE     512     // Buffer for provisioning requests (SSID 32 + password 63 + JSON overhead)
+#define HTTP_PROVISION_BUFFER_SIZE     1024    // Buffer for provisioning requests (SSID 32 + WiFi and device passwords 64 each, with room for JSON escapes)
+#define HTTP_LOGIN_BUFFER_SIZE         1024    // Buffer for login and password-change requests (two passwords, with room for JSON escapes)
+#define HTTP_DISCARD_BODY_MAX          2048    // Read and discard a refused request's body up to this size; close the connection on a larger one
 #define HTTP_MQTT_CONFIG_BUFFER_SIZE   512     // Buffer for MQTT config requests
 #define HTTP_OTA_BUFFER_SIZE           4096    // Buffer for OTA firmware chunks
 

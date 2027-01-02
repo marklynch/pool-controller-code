@@ -23,7 +23,8 @@
     state = 'Connecting…';
   let captureStart = new Date(),
     gaps = 0,
-    reconnects = 0;
+    reconnects = 0,
+    failures = 0;
   const logEl = $('log'),
     statEl = $('log-status'),
     txBtn = $('tx-btn'),
@@ -102,6 +103,7 @@
     ws.onopen = () => {
       if (everOpen) add(['--- reconnected ---']);
       everOpen = true;
+      failures = 0;
       state = 'Live';
       txBtn.disabled = false;
       $('log-dot').className = 'dot ok';
@@ -113,7 +115,9 @@
       add(parts.map(l => l.replace(/\r$/, '')));
     };
     ws.onclose = () => {
-      state = 'Disconnected, retrying…';
+      // A browser can't see why the device refused, and leaving this page
+      // would lose the capture, so only suggest logging in
+      state = 'Disconnected, retrying…' + (++failures > 3 ? ' You may need to log in again, in another tab.' : '');
       txBtn.disabled = true;
       $('log-dot').className = 'dot bad';
       updateStatus();

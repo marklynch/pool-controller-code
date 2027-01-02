@@ -141,15 +141,13 @@ The version is generated from Git tags using `git describe`.
 ### Current Implementation
 
 - Web upload requires network access to device
-- No authentication on /update endpoint (rely on network security)
+- Uploading or installing from the web UI needs the device password, checked before anything is erased
 - No firmware signature verification
 
 ### Recommended Improvements for Production
 
-1. **Add authentication** - Require password before allowing upload
-2. **Use HTTPS** - Encrypt firmware transfer
-3. **Enable signature verification** - ESP-IDF supports signed OTA images
-4. **Rate limiting** - Prevent brute force attempts
+1. **Use HTTPS** - Encrypt firmware transfer
+2. **Enable signature verification** - ESP-IDF supports signed OTA images
 
 Example of enabling signature verification in menuconfig:
 ```
@@ -166,7 +164,7 @@ The current firmware version is displayed:
 Version format: `v{tag}-{commits}-g{hash}[-dirty]`
 - Example: `v1.0.0-5-g870d65b` = 5 commits after v1.0.0 tag
 
-The GitHub install endpoints (`POST /update/github`, `POST /update`) and the MQTT install command likewise have no authentication and rely on network/broker security. The GitHub image download is transport-encrypted (HTTPS, validated against the certificate bundle) but the image itself is not signature-verified unless Secure Boot / signed OTA is enabled.
+`POST /update/github` and `POST /update` need the device password. The MQTT install command doesn't, and relies on the broker's security. The GitHub image download is transport-encrypted (HTTPS, validated against the certificate bundle) but the image itself is not signature-verified unless Secure Boot / signed OTA is enabled.
 
 ## Files
 
